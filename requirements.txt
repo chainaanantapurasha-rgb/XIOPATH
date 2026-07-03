@@ -1,0 +1,27 @@
+browser-use>=0.1.33
+playwright>=1.49.1
+langchain-google-genai>=2.0.7
+python-dotenv>=1.0.1
+
+fastapi
+uvicorn
+pydantic
+chromadb
+redis
+rq
+asyncpg
+sqlalchemy
+cryptography
+httpx
+
+# Auth & Security (Phase 23)
+bcrypt
+PyJWT
+
+# Vision Fallback (Phase 23: was missing)
+opencv-python-headless
+
+# Testing
+pytest
+pytest-asyncio
+httpx

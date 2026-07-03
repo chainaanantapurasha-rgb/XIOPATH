@@ -1,0 +1,49 @@
+# ==================================================
+# Antigravity Agent — Docker Compose (Phase 23: Hardened)
+# ==================================================
+# Start:  docker compose up -d
+# Stop:   docker compose down
+# Logs:   docker compose logs -f
+# Tests:  docker compose exec api python -m pytest tests/ -v
+# ==================================================
+
+services:
+  api:
+    build:
+      context: .
+      target: api
+    container_name: antigravity-api
+    ports:
+      - "8000:8000"
+    env_file: .env
+    environment:
+      - DATABASE_PATH=/app/data/memory.db
+      - CHROMA_PATH=/app/data/vector_db
+      - SECRETS_PATH=/app/data/secrets.json
+      - API_KEYS_PATH=/app/data/api_keys.json
+      - VAULT_KEY_PATH=/app/data/.vault_key
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set in .env or environment}
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+
+  worker:
+    build:
+      context: .
+      target: worker
+    container_name: antigravity-worker
+    env_file: .env
+    environment:
+      - CENTRAL_SERVER_WS=ws://api:8000/api/v1/agent/worker-stream
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set in .env or environment}
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
