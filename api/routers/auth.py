@@ -17,6 +17,9 @@ router = APIRouter()
 
 # ─── Security: Load secret from environment ──────────────────
 SECRET_KEY = os.environ.get("XIOPATH_JWT_SECRET", "xiopath-dev-secret-change-in-production")
+# C9 Fix: Fail hard on default secrets in production
+if SECRET_KEY == "xiopath-dev-secret-change-in-production" and os.environ.get("XIOPATH_ENV") == "production":
+    raise RuntimeError("CRITICAL: XIOPATH_JWT_SECRET must be set in production. Refusing to start with default secret.")
 ALGORITHM = "HS256"
 TOKEN_EXPIRY_DAYS = 7
 
@@ -131,3 +134,12 @@ def get_current_user(request: Request):
         raise HTTPException(status_code=401, detail="Token has expired")
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid token")
+
+
+# C6 Fix: Admin-only dependency (was referenced but never defined)
+def require_admin(request: Request):
+    """Dependency that requires the user to have admin role."""
+    user = get_current_user(request)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin privileges required")
+    return user

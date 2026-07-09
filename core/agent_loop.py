@@ -97,7 +97,7 @@ class AgentLoop:
     async def stop(self):
         await self.browser.stop(save_trace=True)
 
-    async def _execute_playwright_action(self, action: str, params: Dict, node_map: Dict, place_value: Dict = None) -> bool:
+    async def _execute_playwright_action(self, action: str, params: Dict, node_map: Dict, place_value: Dict = None, face_value: Dict = None) -> bool:
         """Executes the action on the browser using the Grounding Matrix. Returns True if successful."""
         if self.enable_screenshots:
             import os, time
@@ -107,8 +107,10 @@ class AgentLoop:
             
         try:
             success = False
+            face_value = face_value or {}
             
             async def _interact(locators: List[str], action: str, text: str = None):
+                """Try each locator in order. Returns (success: bool, winning_locator: str|None)."""
                 for loc in locators:
                     if not loc: continue
                     try:
@@ -122,12 +124,12 @@ class AgentLoop:
                             await self.browser.page.locator(loc).first.fill(text, timeout=2000)
                             await self.browser.page.locator(loc).first.press('Enter')
                         elif action == 'extract_data':
-                            return await self.browser.page.locator(loc).first.text_content(timeout=2000)
+                            return await self.browser.page.locator(loc).first.text_content(timeout=2000), loc
                         await self.browser.page.wait_for_load_state('networkidle')
-                        return True
+                        return True, loc
                     except Exception as e:
                         continue
-                return False
+                return False, None
 
             if action == 'run_script':
                 # Execute external script — HARDENED (Phase 23: S-06)
@@ -248,6 +250,24 @@ class AgentLoop:
             
             elif action == 'navigate':
                 url = params.get('text')
+                # C2 Fix: SSRF protection for navigate action
+                if url:
+                    from urllib.parse import urlparse
+                    parsed = urlparse(url)
+                    blocked_schemes = ('file', 'data', 'javascript', 'vbscript', 'blob')
+                    if parsed.scheme.lower() in blocked_schemes:
+                        console.print(f"[bold red]🛑 SSRF Protection: Blocked navigation to '{parsed.scheme}:' URL[/bold red]")
+                        return False
+                    # Block private/internal IPs
+                    import ipaddress
+                    try:
+                        host = parsed.hostname or ''
+                        ip = ipaddress.ip_address(host)
+                        if ip.is_private or ip.is_loopback or ip.is_link_local:
+                            console.print(f"[bold red]🛑 SSRF Protection: Blocked navigation to private IP {host}[/bold red]")
+                            return False
+                    except ValueError:
+                        pass  # Not an IP — domain name is fine
                 await self.browser.page.goto(url)
                 await self.browser.page.wait_for_load_state('networkidle')
                 success = True
@@ -257,29 +277,110 @@ class AgentLoop:
                 text = params.get('text')
                 
                 if place_value:
+                    # 9-Tier Stability-Ordered Locator Cascade
                     locators = []
+                    tier_labels = []  # Telemetry: track which locators belong to which tier
+                    
+                    # Tier 1: test-id (highest stability — explicit developer markers)
                     if place_value.get('test_id'):
-                        locators.append(f"[data-testid='{place_value['test_id']}']")
-                        locators.append(f"[data-test-id='{place_value['test_id']}']")
-                        locators.append(f"[data-test='{place_value['test_id']}']")
-                    if place_value.get('aria'): locators.append(f"[aria-label='{place_value['aria']}']")
-                    if place_value.get('anchor_text'): locators.append(f":right-of(:text('{place_value['anchor_text']}'))")
-                    if place_value.get('inner_text'): locators.append(f"text='{place_value['inner_text']}'")
-                    if place_value.get('text'): locators.append(f"text='{place_value['text']}'")
-                    if place_value.get('selector'): locators.append(place_value['selector'])
-                    if place_value.get('xpath'): locators.append(place_value['xpath'])
+                        tid = place_value['test_id']
+                        for fmt in ['data-testid', 'data-test-id', 'data-test', 'data-cy', 'data-automation-id', 'data-qa']:
+                            locators.append(f"[{fmt}='{tid}']")
+                            tier_labels.append(f"T1:{fmt}")
+                    # Tier 2: ARIA label
+                    if place_value.get('aria'):
+                        locators.append(f"[aria-label='{place_value['aria']}']")
+                        tier_labels.append("T2:aria")
+                    # Tier 3: AxesXPath — relational, stability-ordered
+                    for axe in place_value.get('axes_xpath', []):
+                        if isinstance(axe, dict) and axe.get('xpath'):
+                            locators.append(axe['xpath'])
+                            tier_labels.append(f"T3:axes:{axe.get('strategy', '?')}")
+                        elif isinstance(axe, str):
+                            locators.append(axe)
+                            tier_labels.append("T3:axes:raw")
+                    # Tier 4: Anchor text (proximity-based)
+                    if place_value.get('anchor_text'):
+                        locators.append(f":right-of(:text('{place_value['anchor_text']}'))")
+                        tier_labels.append("T4:anchor")
+                    # Tier 5: Inner text / text content match
+                    if place_value.get('inner_text'):
+                        locators.append(f"text='{place_value['inner_text']}'")
+                        tier_labels.append("T5:inner_text")
+                    if place_value.get('text'):
+                        locators.append(f"text='{place_value['text']}'")
+                        tier_labels.append("T5:text")
+                    # Tier 6: CSS selector
+                    if place_value.get('selector'):
+                        locators.append(place_value['selector'])
+                        tier_labels.append("T6:css")
+                    # Tier 7: Standard XPath (positional — most fragile)
+                    if place_value.get('xpath'):
+                        locators.append(place_value['xpath'])
+                        tier_labels.append("T7:xpath")
                     
                     if action == 'extract_data':
-                        res = await _interact(locators, action)
-                        if res is not False: 
+                        res, winning_loc = await _interact(locators, action)
+                        if res is not False and res is not None:
+                            # Find which tier won
+                            if winning_loc:
+                                idx = locators.index(winning_loc) if winning_loc in locators else -1
+                                tier_info = tier_labels[idx] if 0 <= idx < len(tier_labels) else "unknown"
+                                logger.info(f"Locator resolved via {tier_info}: {winning_loc[:60]}")
                             console.print(f"[bold cyan]📊 Extracted Data:[/bold cyan] {res.strip()}")
                             return res.strip()
                     else:
-                        success = await _interact(locators, action, text)
-                        
-                    # Tier 5 Visual Fallback
+                        success, winning_loc = await _interact(locators, action, text)
+                        # Telemetry: log which tier resolved
+                        if success and winning_loc:
+                            idx = locators.index(winning_loc) if winning_loc in locators else -1
+                            tier_info = tier_labels[idx] if 0 <= idx < len(tier_labels) else "unknown"
+                            console.print(f"[dim]📍 Resolved via {tier_info}[/dim]")
+                            logger.info(f"Locator resolved via {tier_info}: {winning_loc[:80]}")
+
+                    # Tier 8: Coordinate Fallback — scroll-aware using normalized coordinates
+                    coord_bbox = face_value.get('bounding_box') if face_value else None
+                    if not success and coord_bbox and action in ['click']:
+                        console.print("[yellow]⚠️ DOM Selectors Failed. Attempting Coordinate Fallback...[/yellow]")
+                        try:
+                            # Prefer normalized coordinates (cross-resolution) if available
+                            if coord_bbox.get('nx') is not None and coord_bbox.get('ny') is not None:
+                                viewport = await self.browser.page.viewport_size
+                                if viewport:
+                                    vw = viewport.get('width', 1280)
+                                    vh = viewport.get('height', 800)
+                                else:
+                                    vw, vh = 1280, 800
+                                click_x = int(coord_bbox['nx'] * vw + coord_bbox.get('nw', 0) * vw / 2)
+                                click_y = int(coord_bbox['ny'] * vh + coord_bbox.get('nh', 0) * vh / 2)
+                            else:
+                                # Fallback to absolute coordinates
+                                click_x = coord_bbox.get('x', 0)
+                                click_y = coord_bbox.get('y', 0)
+                                if 'w' in coord_bbox or 'width' in coord_bbox:
+                                    w = coord_bbox.get('w', coord_bbox.get('width', 0))
+                                    h = coord_bbox.get('h', coord_bbox.get('height', 0))
+                                    click_x = click_x + w // 2
+                                    click_y = click_y + h // 2
+                                    
+                            # Scroll to the position where the element was originally captured
+                            if coord_bbox.get('scrollX') is not None or coord_bbox.get('scrollY') is not None:
+                                orig_sx = coord_bbox.get('scrollX', 0)
+                                orig_sy = coord_bbox.get('scrollY', 0)
+                                await self.browser.page.evaluate(f"window.scrollTo({orig_sx}, {orig_sy})")
+                                await self.browser.page.wait_for_timeout(200)
+                                    
+                            await self.browser.page.mouse.click(click_x, click_y)
+                            await self.browser.page.wait_for_load_state('networkidle')
+                            success = True
+                            console.print(f"[green]✅ Coordinate Fallback Succeeded at ({click_x}, {click_y})[/green]")
+                            logger.info(f"Locator resolved via T8:coordinate at ({click_x}, {click_y})")
+                        except Exception as e:
+                            logger.debug(f"Coordinate fallback failed: {e}")
+
+                    # Tier 9: Visual/OpenCV Fallback (most expensive)
                     if not success and place_value.get('visual_base64'):
-                        console.print("[yellow]⚠️ DOM Selectors Failed. Engaging OpenCV Visual Fallback...[/yellow]")
+                        console.print("[yellow]⚠️ Engaging OpenCV Visual Fallback...[/yellow]")
                         import base64
                         full_page_bytes = await self.browser.page.screenshot()
                         full_page_b64 = base64.b64encode(full_page_bytes).decode('utf-8')
@@ -288,6 +389,7 @@ class AgentLoop:
                         match_res = VisionMatcher.match_template(full_page_b64, place_value['visual_base64'])
                         if match_res['success']:
                             console.print(f"[green]🎯 Visual Match Found at {match_res['x']}, {match_res['y']}! (Confidence: {match_res['confidence']:.2f})[/green]")
+                            logger.info(f"Locator resolved via T9:opencv at ({match_res['x']}, {match_res['y']}) conf={match_res['confidence']:.2f}")
                             if action == 'click':
                                 await self.browser.page.mouse.click(match_res['x'], match_res['y'])
                                 await self.browser.page.wait_for_load_state('networkidle')
@@ -303,7 +405,7 @@ class AgentLoop:
                         console.print(f"[bold cyan]📊 Extracted Data:[/bold cyan] {text_content.strip()}")
                         return text_content.strip()
                     else:
-                        success = await _interact([selector], action, text)
+                        success, _ = await _interact([selector], action, text)
 
             elif action == 'scroll_down':
                 await self.browser.page.evaluate("window.scrollBy(0, window.innerHeight)")
@@ -320,15 +422,66 @@ class AgentLoop:
             console.print(f"[red]Execution Error: {e}[/red]")
             return False
 
-    async def _execute_workflow_graph(self, node: Dict, execution_context: Dict = None) -> bool:
+    async def _ai_heal_node(self, node: Dict, execution_context: Dict) -> bool:
+        """
+        W.3: AI Self-Healing — uses LLM to generate an alternative action
+        when the cached graph node fails on the current DOM.
+        """
+        try:
+            inspector = DOMInspector(self.browser.page)
+            dom_string, node_map = await inspector.get_interactive_elements()
+            
+            healing_prompt = (
+                f"[WORKFLOW SELF-HEALING]\n"
+                f"The cached action for intent '{node['intent']}' failed.\n"
+                f"Original action: {node['action_type']} with params: {node.get('action_params', {})}\n"
+                f"Execution history: {self.current_footprint[-5:]}\n"
+                f"Current URL: {self.browser.page.url}\n\n"
+                f"DOM:\n{dom_string}\n\n"
+                f"Generate the BEST alternative action to accomplish the same intent."
+            )
+            
+            response = self.llm.ask(self.system_instruction, healing_prompt)
+            action = response.get('action')
+            params = response.get('action_params', {})
+            
+            if action:
+                console.print(f"[green]🧠 AI Heal: {action} {params}[/green]")
+                result = await self._execute_playwright_action(action, params, node_map)
+                if result is not False:
+                    self.consecutive_failures = 0
+                    return True
+        except Exception as e:
+            logger.warning(f"AI self-healing failed for '{node.get('intent')}': {e}")
+        
+        return False
+
+    async def _execute_workflow_graph(self, node: Dict, execution_context: Dict = None,
+                                       _visited: set = None, _depth: int = 0) -> bool:
         """Recursively executes the Linked Action Graph from Federated Memory."""
+        # W.1: Cycle detection during execution
+        _visited = _visited if _visited is not None else set()
+        node_id = node.get('id') or node.get('intent', '')
+        if node_id in _visited:
+            console.print(f"[bold red]🔄 CYCLE DETECTED: '{node['intent']}' already visited. Halting.[/bold red]")
+            self._write_to_dlq(node, f"Cycle detected: {node_id} revisited")
+            return False
+        _visited.add(node_id)
+        
+        # W.1: Depth limit during execution
+        MAX_EXECUTION_DEPTH = 50
+        if _depth >= MAX_EXECUTION_DEPTH:
+            console.print(f"[bold red]📏 MAX DEPTH ({MAX_EXECUTION_DEPTH}) reached. Halting.[/bold red]")
+            self._write_to_dlq(node, f"Max execution depth {MAX_EXECUTION_DEPTH} exceeded")
+            return False
+        
         # Phase 7: Circuit Breaker
         if self.consecutive_failures >= self.max_consecutive_failures:
             console.print(f"[bold red]🛑 CIRCUIT BREAKER TRIPPED! Halt execution.[/bold red]")
             self._write_to_dlq(node, "Max consecutive failures exceeded during graph execution.")
             return False
             
-        console.print(f"[bold magenta]🚀 Executing Workflow Graph Node: {node['intent']}[/bold magenta]")
+        console.print(f"[bold magenta]🚀 Executing Workflow Graph Node: {node['intent']} (depth={_depth})[/bold magenta]")
         
         action_type = node['action_type']
         params = node['action_params'].copy()
@@ -406,9 +559,8 @@ class AgentLoop:
             sub_graph = self.memory.get_workflow_graph(self.browser.page.url, target_intent, self.context_dict, self.max_fallback_tier)
             
             if sub_graph:
-                # Recursively execute the sub-graph. It will block until finished.
-                # Pass down the current execution context so variables are shared
-                sub_success = await self._execute_workflow_graph(sub_graph, execution_context)
+                # Recursively execute the sub-graph with shared visited set (W.1: cross-workflow cycle detection)
+                sub_success = await self._execute_workflow_graph(sub_graph, execution_context, _visited, _depth + 1)
                 if not sub_success:
                     console.print(f"[bold red]❌ Sub-Workflow '{target_intent}' Failed![/bold red]")
                     return False
@@ -419,7 +571,8 @@ class AgentLoop:
                 console.print(f"[bold red]❌ Sub-Workflow '{target_intent}' Not Found in Memory![/bold red]")
                 return False
         else:
-            result = await self._execute_playwright_action(action_type, params, node_map, place_value=place_value)
+            face_value_from_node = node.get('face_value', {})
+            result = await self._execute_playwright_action(action_type, params, node_map, place_value=place_value, face_value=face_value_from_node)
         
         
         if result is not False:
@@ -439,17 +592,33 @@ class AgentLoop:
             self.consecutive_failures = 0
             
             if node.get("next_nodes") and len(node["next_nodes"]) > 0:
+                # W.5: Dynamic Parallel Execution for independent branches
+                if node.get('execution_mode') == 'parallel' and len(node['next_nodes']) > 1:
+                    console.print(f"[bold cyan]⚡ Parallel Execution: Launching {len(node['next_nodes'])} branches...[/bold cyan]")
+                    tasks = [
+                        self._execute_workflow_graph(
+                            branch, execution_context.copy(), _visited.copy(), _depth + 1
+                        )
+                        for branch in node['next_nodes']
+                    ]
+                    results = await asyncio.gather(*tasks, return_exceptions=True)
+                    all_success = all(r is True for r in results)
+                    if not all_success:
+                        failed = [node['next_nodes'][i].get('intent', '?') for i, r in enumerate(results) if r is not True]
+                        console.print(f"[red]Parallel branches failed: {failed}[/red]")
+                    return all_success
+                
+                # Sequential execution (existing logic with W.1 depth/visited propagation)
                 next_node_dict = node["next_nodes"][0]
                 if len(node["next_nodes"]) > 1:
                     console.print(f"[yellow]🛤️ Branching detected! Evaluating {len(node['next_nodes'])} options...[/yellow]")
                     available_next_intents = [n['intent'] for n in node["next_nodes"]]
                     chosen_intent = self.preflight_validator.evaluate_branch(available_next_intents, self.workflow_vars)
                     console.print(f"[green]🛣️ Selected path: {chosen_intent}[/green]")
-                    # Find the node dict for the chosen intent
                     next_node_dict = next((n for n in node["next_nodes"] if n['intent'] == chosen_intent), node["next_nodes"][0])
                     
                 self.active_graph_parent_intent = node['intent']
-                return await self._execute_workflow_graph(next_node_dict, execution_context)
+                return await self._execute_workflow_graph(next_node_dict, execution_context, _visited, _depth + 1)
             else:
                 self.active_graph_parent_intent = None
                 return True # End of graph
@@ -463,20 +632,44 @@ class AgentLoop:
                         chosen_intent = self.preflight_validator.evaluate_branch(available_next_intents, self.workflow_vars)
                         next_node_dict = next((n for n in node["next_nodes"] if n['intent'] == chosen_intent), node["next_nodes"][0])
                     self.active_graph_parent_intent = node['intent']
-                    return await self._execute_workflow_graph(next_node_dict, execution_context)
+                    return await self._execute_workflow_graph(next_node_dict, execution_context, _visited, _depth + 1)
                 self.active_graph_parent_intent = None
                 return True
-                
-            self.consecutive_failures += 1
-            console.print(f"[bold red]❌ Graph Node Failed! ({self.consecutive_failures}/{self.max_consecutive_failures}) Initiating Self-Healing...[/bold red]")
-            self.last_failure_context = f"Failed to execute cached node: {node['intent']}"
             
+            # W.3: Two-Tiered AI Fallback Chain
+            self.consecutive_failures += 1
+            console.print(f"[bold red]❌ Graph Node Failed! ({self.consecutive_failures}/{self.max_consecutive_failures})[/bold red]")
+            
+            # Tier 1: AI Self-Healing
+            console.print("[yellow]🧠 Tier 1 Fallback: AI Self-Healing...[/yellow]")
+            heal_success = await self._ai_heal_node(node, execution_context or {})
+            if heal_success:
+                console.print("[green]✅ AI Self-Healing succeeded![/green]")
+                if node.get("next_nodes") and len(node["next_nodes"]) > 0:
+                    next_node_dict = node["next_nodes"][0]
+                    self.active_graph_parent_intent = node['intent']
+                    return await self._execute_workflow_graph(next_node_dict, execution_context, _visited, _depth + 1)
+                return True
+            
+            # Tier 2: Plugin-based healing (if defined)
+            if plugin:
+                console.print(f"[yellow]🧩 Tier 2 Fallback: Plugin '{plugin}'...[/yellow]")
+                plugin_success = await self.plugin_manager.execute_plugin(plugin, self.browser.page, params, self.workflow_vars)
+                if plugin_success:
+                    console.print("[green]✅ Plugin healing succeeded![/green]")
+                    if node.get("next_nodes") and len(node["next_nodes"]) > 0:
+                        next_node_dict = node["next_nodes"][0]
+                        self.active_graph_parent_intent = node['intent']
+                        return await self._execute_workflow_graph(next_node_dict, execution_context, _visited, _depth + 1)
+                    return True
+            
+            # All tiers exhausted
+            self.last_failure_context = f"Failed to execute cached node: {node['intent']}"
             if self.consecutive_failures >= self.max_consecutive_failures:
-                console.print(f"[bold red]🛑 CIRCUIT BREAKER TRIPPED during Self-Healing![/bold red]")
+                console.print(f"[bold red]🛑 CIRCUIT BREAKER TRIPPED during fallback chain![/bold red]")
                 self._write_to_dlq(node, self.last_failure_context)
-                self.workflow_vars = {}  # E-06: Prevent leaked vars from poisoning next workflow
+                self.workflow_vars = {}  # E-06: Prevent leaked vars
                 
-            # Keep active_graph_parent_intent intact so the next single-step LLM heal can link to it
             return False
 
     def _write_to_dlq(self, node: Dict, reason: str):
@@ -487,12 +680,21 @@ class AgentLoop:
         dlq_dir.mkdir(parents=True, exist_ok=True)
         dlq_file = dlq_dir / f"dlq_{int(time.time())}.json"
         
+        # C5 Fix: Scrub resolved vault secrets from workflow_vars before persisting
+        safe_vars = {}
+        for k, v in self.workflow_vars.items():
+            if isinstance(v, str) and any(hint in k.lower() for hint in
+                ('password', 'secret', 'token', 'key', 'api_key', 'auth', 'credential')):
+                safe_vars[k] = "<REDACTED:vault_secret>"
+            else:
+                safe_vars[k] = v
+        
         dlq_data = {
             "timestamp": time.time(),
             "session_id": self.memory.session_id,
             "failed_node": node,
             "reason": reason,
-            "workflow_vars": self.workflow_vars,
+            "workflow_vars": safe_vars,
             "execution_context": getattr(self, "execution_context", {})
         }
         
@@ -652,8 +854,22 @@ class AgentLoop:
                     if nid_str and nid_str in node_map:
                         node = node_map[nid_str]
                         selector = node['selector']
-                        face_val = {"description": node['text'], "label_words": [node['text']]}
                         
+                        # face_value: semantic identity + physical coordinates
+                        face_val = {
+                            "description": node['text'],
+                            "label_words": [node['text']],
+                            "bounding_box": node.get('bounding_box', {
+                                "x": node["x"], "y": node["y"],
+                                "w": node["width"], "h": node["height"]
+                            }),
+                            "element_signature": node.get('element_signature', {
+                                "tag": node.get("tag", "unknown"),
+                                "role": node.get("role", ""),
+                            }),
+                        }
+                        
+                        # place_value: structural DOM address + locators
                         place_val = {
                             "selector": selector,
                             "test_id": node.get("test_id"),
@@ -661,8 +877,8 @@ class AgentLoop:
                             "inner_text": node.get("inner_text"),
                             "text": node.get("text"),
                             "xpath": node.get("xpath"),
+                            "axes_xpath": node.get("axes_xpath", []),
                             "anchor_text": node.get("anchor_text"),
-                            "bounding_box": {"x": node["x"], "y": node["y"], "w": node["width"], "h": node["height"]}
                         }
                         
                         try:

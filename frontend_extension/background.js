@@ -44,7 +44,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     // Capture screenshot and crop to element bounds
     chrome.tabs.captureVisibleTab(null, { format: "png" }, (dataUrl) => {
       const payload = request.payload;
-      const bbox = payload.place_value?.bounding_box;
+      const bbox = payload.face_value?.bounding_box;
 
       if (chrome.runtime.lastError || !dataUrl || !bbox) {
         console.warn("[XIOPATH] Screenshot capture failed or no bbox — recording without image");

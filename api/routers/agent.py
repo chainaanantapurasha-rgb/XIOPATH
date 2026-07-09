@@ -38,6 +38,9 @@ logger = logging.getLogger(__name__)
 
 # --- Worker Configuration ---
 WORKER_SECRET = os.environ.get("WORKER_SECRET", "default-worker-secret-change-me")
+# C9 Fix: Fail hard on default secrets in production
+if WORKER_SECRET == "default-worker-secret-change-me" and os.environ.get("XIOPATH_ENV") == "production":
+    raise RuntimeError("CRITICAL: WORKER_SECRET must be set in production. Refusing to start with default secret.")
 HEARTBEAT_CHECK_INTERVAL = 30  # seconds
 HEARTBEAT_TIMEOUT = 60  # seconds
 
@@ -105,7 +108,7 @@ async def get_worker_token(req: WorkerTokenRequest):
 
 
 @router.get("/workers")
-async def list_workers():
+async def list_workers(user: dict = Depends(get_current_user)):
     """
     Returns a list of all connected workers with their metadata.
     Includes calculated uptime. Excludes raw WebSocket objects.
@@ -368,7 +371,7 @@ async def execute_workflow(req: ExecutionRequest, background_tasks: BackgroundTa
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/status/{session_id}")
-async def get_agent_status(session_id: str):
+async def get_agent_status(session_id: str, user: dict = Depends(get_current_user)):
     """
     Returns the live status of an agent session.
     """

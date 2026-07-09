@@ -38,6 +38,21 @@ class DatabaseManager:
         self._init_db()
 
     def _init_db(self):
+        # If the DB is Alembic-managed (has alembic_version table), skip legacy
+        # CREATE TABLE statements — Alembic owns the schema in that case.
+        with self.SessionLocal() as session:
+            try:
+                result = session.execute(text(
+                    "SELECT 1 FROM alembic_version LIMIT 1"
+                )).fetchone()
+                if result:
+                    logger.info("Alembic-managed database detected — skipping legacy _init_db()")
+                    return
+            except Exception:
+                session.rollback()  # Table doesn't exist yet — proceed with legacy init
+                logger.info("No Alembic version stamp found — running legacy _init_db()")
+
+        # Legacy fallback: create tables directly (for tests and first-time setup)
         with self.SessionLocal() as session:
             session.execute(text('''
                 CREATE TABLE IF NOT EXISTS memory_nodes (
@@ -99,6 +114,53 @@ class DatabaseManager:
                     username TEXT UNIQUE NOT NULL,
                     password_hash TEXT NOT NULL,
                     role TEXT NOT NULL DEFAULT 'client'
+                )
+            '''))
+
+            # C8 Fix: Create scheduled_jobs table (was queried by schedule.py but never created)
+            session.execute(text('''
+                CREATE TABLE IF NOT EXISTS scheduled_jobs (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    intent TEXT NOT NULL,
+                    cron TEXT NOT NULL,
+                    enabled BOOLEAN DEFAULT 1,
+                    created_at TIMESTAMP NOT NULL,
+                    last_run TIMESTAMP,
+                    next_run TIMESTAMP,
+                    run_count INTEGER DEFAULT 0
+                )
+            '''))
+            # M.5: Marketplace tables
+            session.execute(text('''
+                CREATE TABLE IF NOT EXISTS marketplace_listings (
+                    id TEXT PRIMARY KEY,
+                    environment_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    description TEXT,
+                    category TEXT DEFAULT 'automation',
+                    tags TEXT,
+                    creator_id TEXT NOT NULL,
+                    install_count INTEGER DEFAULT 0,
+                    rating_sum REAL DEFAULT 0,
+                    review_count INTEGER DEFAULT 0,
+                    published_at TEXT NOT NULL,
+                    updated_at TEXT,
+                    state TEXT DEFAULT 'active',
+                    UNIQUE(environment_id)
+                )
+            '''))
+            session.execute(text('''
+                CREATE TABLE IF NOT EXISTS marketplace_reviews (
+                    id TEXT PRIMARY KEY,
+                    listing_id TEXT NOT NULL,
+                    reviewer_id TEXT NOT NULL,
+                    rating INTEGER NOT NULL,
+                    comment TEXT,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(listing_id, reviewer_id)
                 )
             '''))
             session.commit()
@@ -216,6 +278,21 @@ class DatabaseManager:
         for key in ("face_value", "place_value", "action_params", "next_nodes"):
             if key in updates and not isinstance(updates[key], str):
                 updates[key] = json.dumps(updates[key])
+
+        # C3 Fix: Allowlist valid column names to prevent SQL injection via key manipulation
+        ALLOWED_COLUMNS = {
+            'tier', 'domain', 'intent', 'device_type', 'os_name', 'browser',
+            'viewport_width', 'viewport_height', 'visibility', 'face_value',
+            'place_value', 'action_type', 'action_params', 'previous_intent',
+            'next_nodes', 'promotions', 'last_used', 'client_id',
+            'volatility_type', 'fallback_plugin', 'output_var', 'execution_mode',
+            'context_hash', 'ref_count', 'bayesian_score', 'ema_score',
+            'total_vote_weight', 'status', 'lookup_key',
+            'owner_agent_id'  # O.3: Links memory nodes to owning agent
+        }
+        invalid_keys = set(updates.keys()) - ALLOWED_COLUMNS
+        if invalid_keys:
+            raise ValueError(f"Invalid column names in update: {invalid_keys}")
 
         set_clause = ", ".join(f"{k} = :{k}" for k in updates)
         updates["_node_id"] = node_id

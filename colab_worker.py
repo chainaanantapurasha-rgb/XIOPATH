@@ -56,6 +56,12 @@ EMBEDDING_MODEL = "Qwen/Qwen3-Embedding-0.6B"  # @param {type:"string"}
 # Gemini API key (for direct LLM inference without agy CLI)
 GEMINI_API_KEY = ""  # @param {type:"string"}
 
+# Central server HTTP base URL (for ontology v2 API)
+CENTRAL_API_URL = "http://100.x.x.x:8000"  # @param {type:"string"}
+
+# Worker auth secret (must match XIOPATH_JWT_SECRET or WORKER_SECRET on server)
+WORKER_AUTH_SECRET = ""  # @param {type:"string"}
+
 # ================================================================
 # LOGGING
 # ================================================================
@@ -228,7 +234,39 @@ async def main():
     # --- Step 2: Tailscale ---
     setup_tailscale()
 
-    # --- Step 3: Initialize modules ---
+    # --- Step 2.5: Ontology Self-Registration ---
+    # Register this worker in the agent ontology (Phase O.6)
+    boot_integration = None
+    try:
+        from core.worker_boot_integration import WorkerBootIntegration
+        boot_integration = WorkerBootIntegration(
+            server_base_url=CENTRAL_API_URL,
+            worker_id=WORKER_ID,
+            worker_secret=WORKER_AUTH_SECRET,
+            profile_id=PROFILE_ID,
+        )
+        agent_id = boot_integration.self_register(
+            exit_node_ip=EXIT_NODE_IP,
+            capabilities=["browser", "inference"],
+        )
+        if agent_id:
+            logger.info(f"✅ Ontology agent registered: {agent_id}")
+
+            # Restore profiles from ontology (supplements Drive sync)
+            ontology_profiles = boot_integration.restore_profiles()
+
+            # Restore Tailscale config from ontology
+            ts_config = boot_integration.restore_tailscale_config()
+            if ts_config and ts_config.get("current_exit_node_ip"):
+                # Override EXIT_NODE_IP with ontology value if different
+                ontology_exit = ts_config["current_exit_node_ip"]
+                if ontology_exit != EXIT_NODE_IP:
+                    logger.info(f"🔄 Exit node overridden by ontology: {EXIT_NODE_IP} → {ontology_exit}")
+                    EXIT_NODE_IP = ontology_exit
+    except ImportError:
+        logger.info("ℹ️ Ontology integration not available (core module missing). Continuing standalone.")
+    except Exception as e:
+        logger.warning(f"⚠️ Ontology registration failed: {e}. Continuing standalone.")
     from colab.stealth_browser import StealthBrowser
     from colab.profile_manager import ColabProfileManager
     from colab.drive_sync import DriveSync
@@ -272,6 +310,19 @@ async def main():
 
     # --- Step 7: Start periodic profile backup ---
     start_profile_backup_thread(profile_mgr, drive_sync, profile_path)
+
+    # --- Step 7.5: Register profile in ontology ---
+    if boot_integration and boot_integration.agent_id:
+        boot_integration.register_profile(
+            profile_type="browser_chrome",
+            storage_path=f"/drive/MyDrive/profiles/{PROFILE_ID}.xio",
+            persistence_mode="periodic",
+            save_interval=PROFILE_BACKUP_INTERVAL,
+        )
+
+    # --- Step 7.6: Start ontology keepalive heartbeat ---
+    if boot_integration and boot_integration.agent_id:
+        boot_integration.start_keepalive(interval_seconds=30)
 
     # --- Step 8: Initialize LLM engine (optional) ---
     llm_engine = None
@@ -360,8 +411,14 @@ async def main():
         finally:
             browser.quit()
 
-    worker.on_disconnected = lambda: logger.warning("⚠️ Disconnected from central server.")
-    worker.on_connected = lambda: logger.info("✅ Connected to central server!")
+    worker.on_disconnected = lambda: (
+        logger.warning("⚠️ Disconnected from central server."),
+        boot_integration.record_disconnected("ws_connection_lost") if boot_integration else None,
+    )
+    worker.on_connected = lambda: (
+        logger.info("✅ Connected to central server!"),
+        boot_integration.record_connected() if boot_integration else None,
+    )
 
     # --- Step 11: Run worker loop ---
     logger.info("=" * 60)
@@ -374,6 +431,9 @@ async def main():
         logger.info("Interrupted by user.")
     finally:
         on_shutdown()
+        # Record shutdown in ontology
+        if boot_integration:
+            boot_integration.record_shutdown()
 
     logger.info("[COLAB_EXECUTION_COMPLETE]")
 

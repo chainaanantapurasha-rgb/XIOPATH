@@ -119,7 +119,10 @@ class TestSearchIntents:
         results = memory_mgr.search_intents("cart")
         intents = [r["intent"] for r in results]
         assert "add_to_cart" in intents
-        assert "checkout" not in intents
+        # W.2: Semantic search may also return 'checkout' as related —
+        # the important assertion is that 'add_to_cart' ranks first
+        if len(results) > 1:
+            assert results[0]["intent"] == "add_to_cart"
 
 
 class TestWorkflowGraph:

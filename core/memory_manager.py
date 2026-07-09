@@ -165,6 +165,10 @@ class MemoryManager:
         self.col_ls = self.chroma_client.get_or_create_collection(name="client_secondary")
         self.col_gp = self.chroma_client.get_or_create_collection(name="server_primary")
         self.col_gs = self.chroma_client.get_or_create_collection(name="server_secondary")
+        
+        # W.2: Semantic intent indexer for vector search
+        from core.intent_indexer import IntentIndexer
+        self.intent_indexer = IntentIndexer(self.chroma_client, self.db)
 
         self.ttl = {
             "client_secondary": 7,
@@ -427,6 +431,12 @@ class MemoryManager:
             else:
                 prev_lookup = f"{self.session_id}_{previous_intent}_{domain}_{context_hash}"
             self._link_previous_intent_by_lookup(prev_lookup, intent, domain, memory_key)
+        
+        # W.2: Index intent for semantic vector search
+        try:
+            self.intent_indexer.index_intent(intent, domain=domain, tier="client_secondary")
+        except Exception as e:
+            logger.debug(f"Intent indexing failed (non-critical): {e}")
             
         return memory_key
 
@@ -524,7 +534,47 @@ class MemoryManager:
         """Convenience wrapper: casts a negative vote to demote a node in the local tier hierarchy."""
         self.submit_local_vote(node_id, raw_vote=-1.0, tier_confidence=1.0)
 
-    def get_workflow_graph(self, url: str, start_intent: str, context: Dict, max_fallback_tier: int = 2, max_depth: int = 10) -> Dict:
+    def update_axes_stability(self, node_id: str, winning_strategy: str = None):
+        """AxesXPath stability auto-repair.
+
+        When an axes_xpath strategy succeeds during element resolution,
+        boost its stability score. Decay scores of strategies that didn't win.
+        Over time, the system learns which relational strategies work best per site.
+
+        Args:
+            node_id: The memory node ID.
+            winning_strategy: The strategy name that resolved successfully
+                              (e.g., 'ancestor_id', 'sibling_text'). If None, all are decayed.
+        """
+        node = self.db.get_node(node_id)
+        if not node:
+            return
+
+        place_value = node.get("place_value", {})
+        axes = place_value.get("axes_xpath", [])
+        if not axes or not isinstance(axes, list):
+            return
+
+        changed = False
+        for axe in axes:
+            if not isinstance(axe, dict):
+                continue
+            if winning_strategy and axe.get("strategy") == winning_strategy:
+                old = axe.get("stability", 0.5)
+                axe["stability"] = min(1.0, old + 0.02)
+                changed = True
+            else:
+                old = axe.get("stability", 0.5)
+                axe["stability"] = max(0.0, old - 0.01)
+                changed = True
+
+        if changed:
+            # Re-sort by stability (highest first)
+            axes.sort(key=lambda a: a.get("stability", 0), reverse=True)
+            place_value["axes_xpath"] = axes
+            self.db.update_node_fields(node_id, place_value=place_value)
+
+    def get_workflow_graph(self, url: str, start_intent: str, context: Dict, max_fallback_tier: int = 2, max_depth: int = 100) -> Dict:
         if start_intent.startswith("#"):
             start_intent = start_intent[1:]
             
@@ -532,7 +582,11 @@ class MemoryManager:
         visited = set()
         
         def traverse(intent: str, depth: int) -> Optional[Dict]:
-            if depth > max_depth or intent in visited:
+            if depth > max_depth:
+                logger.warning(f"get_workflow_graph: max_depth {max_depth} exceeded at intent '{intent}'")
+                return None
+            if intent in visited:
+                logger.warning(f"get_workflow_graph: cycle detected at intent '{intent}'")
                 return None
             visited.add(intent)
             
@@ -588,10 +642,20 @@ class MemoryManager:
 
     def search_intents(self, query: str = "") -> List[Dict]:
         """
-        Searches memory nodes by intent using SQLite LIKE.
+        W.2: Semantic intent search — ChromaDB vector similarity first, SQL LIKE fallback.
         Returns a deduplicated list of workflows grouped by intent, 
         ordered strictly by: client_primary -> client_secondary -> server_primary -> server_secondary
         """
+        # W.2 Tier 1: Try semantic vector search via IntentIndexer
+        try:
+            vector_results = self.intent_indexer.search(query, n_results=10)
+            if vector_results:
+                logger.debug(f"search_intents: Vector search returned {len(vector_results)} results for '{query}'")
+                return vector_results
+        except Exception as e:
+            logger.debug(f"search_intents: Vector search failed, falling back to SQL: {e}")
+        
+        # W.2 Tier 2: Fallback to SQL LIKE search (original logic)
         with self.db.SessionLocal() as session:
             from sqlalchemy import text
             sql = text("""
@@ -603,7 +667,6 @@ class MemoryManager:
             """)
             rows = session.execute(sql, {"query": f"%{query}%", "client_id": self.session_id}).fetchall()
             
-            # Map tier to sort weight based on user feedback
             tier_weights = {
                 "client_primary": 1,
                 "client_secondary": 2,
@@ -620,10 +683,8 @@ class MemoryManager:
                     "weight": tier_weights.get(r.tier, 99)
                 })
                 
-            # Sort by weight (client_primary first)
             results.sort(key=lambda x: x["weight"])
             
-            # Deduplicate by intent (keep highest priority tier)
             seen = set()
             deduped = []
             for r in results:

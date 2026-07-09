@@ -31,9 +31,11 @@ class PluginManager:
         """
         logger.info(f"[PluginManager] Attempting to load and execute plugin: {plugin_name}")
 
-        # F-20: Allowlist enforcement
-        if self.ALLOWED_PLUGINS and plugin_name not in self.ALLOWED_PLUGINS:
-            logger.error(f"[PluginManager] Plugin '{plugin_name}' denied — not in allowlist.")
+        # C7 Fix: Deny-by-default — block all plugins unless explicitly allowlisted.
+        # Previously: empty set = allow all (dangerous). Now: empty set = deny all.
+        if plugin_name not in self.ALLOWED_PLUGINS:
+            logger.error(f"[PluginManager] Plugin '{plugin_name}' denied — not in allowlist. "
+                         f"Add it to PluginManager.ALLOWED_PLUGINS to permit execution.")
             return False
         
         try:

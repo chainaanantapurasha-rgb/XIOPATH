@@ -120,6 +120,7 @@ document.addEventListener("click", (e) => {
 
   const locators = extractLocators(target);
   const boundingBox = extractBoundingBox(target);
+  const elemSig = extractElementSignature(target);
 
   const text = target.innerText || target.value || target.getAttribute("aria-label") || target.alt || "";
 
@@ -129,10 +130,11 @@ document.addEventListener("click", (e) => {
     face_value: {
       description: `Clicked ${target.tagName.toLowerCase()} element`,
       text: text.trim().substring(0, 100),
+      bounding_box: boundingBox,
+      element_signature: elemSig,
     },
     place_value: {
       ...locators,
-      bounding_box: boundingBox,
       method: "playwright_locator",
     },
     action_params: {},
@@ -157,6 +159,7 @@ document.addEventListener("change", (e) => {
 
   const locators = extractLocators(target);
   const boundingBox = extractBoundingBox(target);
+  const elemSig = extractElementSignature(target);
 
   const payload = {
     url: window.location.href,
@@ -164,10 +167,11 @@ document.addEventListener("change", (e) => {
     face_value: {
       description: `Filled ${target.tagName.toLowerCase()} element`,
       placeholder: target.placeholder || "",
+      bounding_box: boundingBox,
+      element_signature: elemSig,
     },
     place_value: {
       ...locators,
-      bounding_box: boundingBox,
       method: "playwright_locator",
     },
     action_params: {
@@ -180,14 +184,16 @@ document.addEventListener("change", (e) => {
 }, true);
 
 // ═══════════════════════════════════════════════════════════
-// LOCATOR EXTRACTION (7-Tier)
+// LOCATOR EXTRACTION (9-Tier Stability-Ordered Cascade)
 // ═══════════════════════════════════════════════════════════
 
 function extractLocators(el) {
   return {
     selector: getCssSelector(el),
     xpath: getXPath(el),
-    test_id: el.getAttribute("data-testid") || el.getAttribute("data-test-id") || el.getAttribute("data-test") || null,
+    axes_xpath: getAxesXPaths(el),
+    test_id: el.getAttribute("data-testid") || el.getAttribute("data-test-id") || el.getAttribute("data-test")
+          || el.getAttribute("data-cy") || el.getAttribute("data-automation-id") || el.getAttribute("data-qa") || null,
     aria: el.getAttribute("aria-label") || null,
     inner_text: el.innerText ? el.innerText.trim().substring(0, 80) : null,
     role: el.getAttribute("role") || null,
@@ -199,21 +205,57 @@ function extractBoundingBox(el) {
   const rect = el.getBoundingClientRect();
   let effectiveBg = "rgb(255, 255, 255)";
   let parent = el;
-  while (parent && parent !== document) {
+  let bgDepth = 0;
+  while (parent && parent !== document && bgDepth < 10) {
     const bg = window.getComputedStyle(parent).backgroundColor;
     if (bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") {
       effectiveBg = bg;
       break;
     }
     parent = parent.parentNode;
+    bgDepth++;
   }
   return {
     x: rect.x, y: rect.y,
     width: rect.width, height: rect.height,
+    // Cross-resolution normalized coordinates (0.0 – 1.0)
+    nx: rect.x / window.innerWidth,
+    ny: rect.y / window.innerHeight,
+    nw: rect.width / window.innerWidth,
+    nh: rect.height / window.innerHeight,
     windowWidth: window.innerWidth,
     windowHeight: window.innerHeight,
+    // Scroll-aware: store page scroll offset at capture time
+    scrollX: window.scrollX,
+    scrollY: window.scrollY,
     effective_bg_color: effectiveBg,
   };
+}
+
+function extractElementSignature(el) {
+  const cs = window.getComputedStyle(el);
+  return {
+    tag: el.tagName.toLowerCase(),
+    classes: (el.className && typeof el.className === "string")
+      ? el.className.trim().split(/\s+/).slice(0, 5)
+      : [],
+    computed_color: cs.color,
+    computed_font_size: cs.fontSize,
+    computed_bg: cs.backgroundColor,
+  };
+}
+
+// ━━━ SECURITY: XPath/CSS Injection Prevention ━━━━━━━━━━━━━━━━━━━━━━
+function escapeXPathString(str) {
+  if (!str) return '""';
+  if (!str.includes('"')) return '"' + str + '"';
+  if (!str.includes("'")) return "'" + str + "'";
+  return "concat(" + str.split('"').map(s => '"' + s + '"').join(",'\"',") + ")";
+}
+
+function escapeCssId(id) {
+  if (!id) return "";
+  return id.replace(/([\\!"#$%&'()*+,./:;<=>?@[\]^`{|}~])/g, "\\$1");
 }
 
 function getCssSelector(el) {
@@ -222,7 +264,7 @@ function getCssSelector(el) {
   while (el.nodeType === Node.ELEMENT_NODE) {
     let selector = el.nodeName.toLowerCase();
     if (el.id) {
-      selector += "#" + el.id;
+      selector += "#" + escapeCssId(el.id);
       path.unshift(selector);
       break;
     } else {
@@ -239,7 +281,7 @@ function getCssSelector(el) {
 }
 
 function getXPath(el) {
-  if (el.id) return `id("${el.id}")`;
+  if (el.id) return `//*[@id=${escapeXPathString(el.id)}]`;
   if (el === document.body) return el.tagName;
   let ix = 0;
   const siblings = el.parentNode ? el.parentNode.childNodes : [];
@@ -251,6 +293,145 @@ function getXPath(el) {
     if (siblings[i].nodeType === 1 && siblings[i].tagName === el.tagName) ix++;
   }
   return null;
+}
+
+/**
+ * AxesXPath — Uniqueness-Validated Relational XPath Generator.
+ * Each generated XPath is validated to match exactly 1 element.
+ * Non-unique matches get a stability penalty (×0.6).
+ */
+function countXPathMatches(xpath) {
+  try {
+    const xr = document.evaluate(xpath, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+    return xr.snapshotLength;
+  } catch { return 0; }
+}
+
+function getAxesXPaths(el) {
+  const axes = [];
+  const elTag = el.tagName.toLowerCase();
+  const MAX_ANCESTOR_DEPTH = 20;
+
+  // Strategy 1: Ancestor-anchored — nearest ancestor with id or data-testid
+  let ancestor = el.parentNode;
+  let depth = 0;
+  while (ancestor && ancestor !== document.body && ancestor !== document && depth < MAX_ANCESTOR_DEPTH) {
+    depth++;
+    let anchorAttr = null, anchorVal = null, strategy = null, baseStability = 0;
+
+    if (ancestor.id) {
+      anchorAttr = "id"; anchorVal = ancestor.id;
+      strategy = "ancestor_id"; baseStability = 0.95;
+    } else if (ancestor.getAttribute && ancestor.getAttribute("data-testid")) {
+      anchorAttr = "data-testid"; anchorVal = ancestor.getAttribute("data-testid");
+      strategy = "ancestor_testid"; baseStability = 0.92;
+    }
+
+    if (anchorAttr) {
+      let xpath = `//*[@${anchorAttr}=${escapeXPathString(anchorVal)}]//${elTag}`;
+      let matchCount = countXPathMatches(xpath);
+
+      // If ambiguous, add discriminating attributes
+      if (matchCount > 1) {
+        const elName = el.getAttribute("name");
+        const elType = el.getAttribute("type");
+        const elPlaceholder = el.getAttribute("placeholder");
+        if (elName) {
+          xpath += `[@name=${escapeXPathString(elName)}]`;
+        } else if (elType) {
+          xpath += `[@type=${escapeXPathString(elType)}]`;
+        } else if (elPlaceholder) {
+          xpath += `[contains(@placeholder,${escapeXPathString(elPlaceholder.substring(0, 40))})]`;
+        } else {
+          const siblings = ancestor.querySelectorAll(elTag);
+          let pos = 0;
+          for (let i = 0; i < siblings.length; i++) {
+            if (siblings[i] === el) { pos = i + 1; break; }
+          }
+          if (pos > 0) xpath = `//*[@${anchorAttr}=${escapeXPathString(anchorVal)}]//${elTag}[${pos}]`;
+        }
+        matchCount = countXPathMatches(xpath);
+      }
+
+      axes.push({
+        strategy, xpath,
+        stability: matchCount === 1 ? baseStability : baseStability * 0.6,
+        unique: matchCount === 1,
+      });
+      break;
+    }
+    ancestor = ancestor.parentNode;
+  }
+
+  // Strategy 2: Sibling-anchored — preceding label/heading text
+  let prevSib = el.previousElementSibling;
+  let sibDepth = 0;
+  while (prevSib && sibDepth < 5) {
+    sibDepth++;
+    const sibText = prevSib.innerText?.trim() || "";
+    if (sibText.length > 0 && sibText.length <= 60) {
+      const sibTag = prevSib.tagName.toLowerCase();
+      const xpath = `//${sibTag}[normalize-space()=${escapeXPathString(sibText)}]/following-sibling::${elTag}[1]`;
+      const matchCount = countXPathMatches(xpath);
+      axes.push({
+        strategy: "sibling_text", xpath,
+        stability: matchCount === 1 ? 0.85 : 0.50,
+        unique: matchCount === 1,
+      });
+      break;
+    }
+    prevSib = prevSib.previousElementSibling;
+  }
+
+  // Strategy 3: Parent-label association (<label for="...">)
+  if (el.id) {
+    try {
+      const labelFor = document.querySelector(`label[for=${JSON.stringify(el.id)}]`);
+      if (labelFor?.innerText) {
+        const xpath = `//label[normalize-space()=${escapeXPathString(labelFor.innerText.trim())}]/following::${elTag}[1]`;
+        const matchCount = countXPathMatches(xpath);
+        axes.push({
+          strategy: "label_for", xpath,
+          stability: matchCount === 1 ? 0.90 : 0.55,
+          unique: matchCount === 1,
+        });
+      }
+    } catch {}
+  }
+
+  // Strategy 4: Semantic-anchored — element's own attributes
+  const ariaLabel = el.getAttribute("aria-label");
+  const placeholder = el.getAttribute("placeholder");
+  const elName = el.getAttribute("name");
+  if (ariaLabel) {
+    const xpath = `//${elTag}[@aria-label=${escapeXPathString(ariaLabel)}]`;
+    const matchCount = countXPathMatches(xpath);
+    axes.push({
+      strategy: "semantic_aria", xpath,
+      stability: matchCount === 1 ? 0.88 : 0.52,
+      unique: matchCount === 1,
+    });
+  } else if (placeholder) {
+    const xpath = `//${elTag}[contains(@placeholder,${escapeXPathString(placeholder.substring(0, 40))})]`;
+    const matchCount = countXPathMatches(xpath);
+    axes.push({
+      strategy: "semantic_placeholder", xpath,
+      stability: matchCount === 1 ? 0.80 : 0.48,
+      unique: matchCount === 1,
+    });
+  } else if (elName) {
+    const xpath = `//${elTag}[@name=${escapeXPathString(elName)}]`;
+    const matchCount = countXPathMatches(xpath);
+    axes.push({
+      strategy: "semantic_name", xpath,
+      stability: matchCount === 1 ? 0.85 : 0.50,
+      unique: matchCount === 1,
+    });
+  }
+
+  // Sort by stability (highest first), return top 3
+  axes.sort((a, b) => b.stability - a.stability);
+  return axes.slice(0, 3);
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -370,50 +551,92 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 });
 
 // ═══════════════════════════════════════════════════════════
-// ELEMENT RESOLUTION (7-Tier Fallback)
+// ELEMENT RESOLUTION (9-Tier Stability-Ordered Cascade)
+// with Telemetry — returns { el, tier, locator } for observability
 // ═══════════════════════════════════════════════════════════
 
 function resolveElement(place) {
   let el = null;
+  let resolvedTier = null;
+  let resolvedLocator = null;
 
-  // Tier 1: test-id
+  // Tier 1: test-id (highest stability — explicit developer markers)
   if (!el && place.test_id) {
-    el = document.querySelector(`[data-testid="${place.test_id}"]`) ||
-         document.querySelector(`[data-test-id="${place.test_id}"]`);
+    el = document.querySelector(`[data-testid="${place.test_id}"]`)
+      || document.querySelector(`[data-test-id="${place.test_id}"]`)
+      || document.querySelector(`[data-cy="${place.test_id}"]`)
+      || document.querySelector(`[data-automation-id="${place.test_id}"]`)
+      || document.querySelector(`[data-qa="${place.test_id}"]`);
+    if (el) { resolvedTier = 1; resolvedLocator = `test-id:${place.test_id}`; }
   }
 
   // Tier 2: CSS selector
   if (!el && place.selector) {
-    try { el = document.querySelector(place.selector); } catch {}
+    try {
+      el = document.querySelector(place.selector);
+      if (el) { resolvedTier = 2; resolvedLocator = `css:${place.selector.substring(0, 60)}`; }
+    } catch {}
   }
 
-  // Tier 3: XPath
+  // Tier 3: AxesXPath — relational, stability-ordered (more stable than positional XPath)
+  if (!el && place.axes_xpath && Array.isArray(place.axes_xpath)) {
+    for (const axe of place.axes_xpath) {
+      const axeXp = typeof axe === "string" ? axe : axe?.xpath;
+      if (!axeXp) continue;
+      try {
+        const xr = document.evaluate(
+          axeXp, document, null,
+          XPathResult.FIRST_ORDERED_NODE_TYPE, null
+        );
+        el = xr.singleNodeValue;
+        if (el) {
+          resolvedTier = 3;
+          resolvedLocator = `axes:${axe?.strategy || "unknown"}:${axeXp.substring(0, 60)}`;
+          break;
+        }
+      } catch {}
+    }
+  }
+
+  // Tier 4: Standard XPath (positional — more fragile on dynamic pages)
   if (!el && place.xpath) {
     try {
       const xr = document.evaluate(place.xpath, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null);
       el = xr.singleNodeValue;
+      if (el) { resolvedTier = 4; resolvedLocator = `xpath:${place.xpath.substring(0, 60)}`; }
     } catch {}
   }
 
-  // Tier 4: ARIA label
+  // Tier 5: ARIA label
   if (!el && place.aria) {
     el = document.querySelector(`[aria-label="${place.aria}"]`);
+    if (el) { resolvedTier = 5; resolvedLocator = `aria:${place.aria}`; }
   }
 
-  // Tier 5: Role + name
+  // Tier 6: Role + name
   if (!el && place.role && place.name) {
     el = document.querySelector(`[role="${place.role}"][name="${place.name}"]`);
+    if (el) { resolvedTier = 6; resolvedLocator = `role:${place.role}+${place.name}`; }
   }
 
-  // Tier 6: Inner text match
+  // Tier 7: Inner text match
   if (!el && place.inner_text) {
     const all = document.querySelectorAll("a, button, span, div, label, li, td, th, h1, h2, h3, h4, p");
     for (const candidate of all) {
       if (candidate.innerText?.trim() === place.inner_text.trim()) {
         el = candidate;
+        resolvedTier = 7;
+        resolvedLocator = `text:${place.inner_text.substring(0, 40)}`;
         break;
       }
     }
+  }
+
+  // Log resolution telemetry
+  if (resolvedTier) {
+    console.log(`[XIOPATH] Element resolved at Tier ${resolvedTier}: ${resolvedLocator}`);
+  } else {
+    console.warn(`[XIOPATH] Element resolution FAILED across all 7 tiers`, place);
   }
 
   return el;

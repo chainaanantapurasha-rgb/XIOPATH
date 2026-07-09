@@ -18,6 +18,8 @@ const SessionsPage    = lazy(() => import('./pages/client/SessionsPage'));
 const VaultPage       = lazy(() => import('./pages/client/VaultPage'));
 const WorkflowsPage   = lazy(() => import('./pages/client/WorkflowsPage'));
 const SchedulePage    = lazy(() => import('./pages/client/SchedulePage'));
+const MarketplacePage = lazy(() => import('./pages/client/MarketplacePage'));
+const AgentsPage      = lazy(() => import('./pages/client/AgentsPage'));
 const SettingsPage    = lazy(() => import('./pages/shared/SettingsPage'));
 const AdminDashboard  = lazy(() => import('./pages/admin/DashboardPage'));
 const WorkersPage     = lazy(() => import('./pages/admin/WorkersPage'));
@@ -50,6 +52,8 @@ import './styles/tokens.css';
 import './styles/components.css';
 import './styles/layout.css';
 import './styles/animations.css';
+import './styles/marketplace.css';
+import './styles/agents.css';
 
 /**
  * Protected Route wrapper — redirects to /login if not authenticated
@@ -185,6 +189,8 @@ export default function App() {
           <Route path="/schedule" element={<SchedulePage />} />
           <Route path="/vault" element={<VaultPage />} />
           <Route path="/workflows" element={<WorkflowsPage />} />
+          <Route path="/marketplace" element={<MarketplacePage />} />
+          <Route path="/agents" element={<AgentsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Route>
 

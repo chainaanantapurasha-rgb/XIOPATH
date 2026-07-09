@@ -23,7 +23,7 @@ class SyncWorker:
         self.client_id = memory_manager.session_id
         self.running = False
         self.thread = None
-        self._push_queue: deque = deque()
+        self._push_queue: deque = deque(maxlen=1000)
         
     def start(self):
         if not self.running:
@@ -40,6 +40,13 @@ class SyncWorker:
             
     def queue_push(self, node: Dict[str, Any]):
         """Queue a node for promotion to the global server. Thread-safe."""
+        if len(self._push_queue) >= 800:
+            logger.warning(
+                "Sync push queue at %.0f%% capacity (%d/%d items)",
+                len(self._push_queue) / 1000 * 100,
+                len(self._push_queue),
+                1000,
+            )
         self._push_queue.append(node)
         
     def _sync_loop(self):

@@ -6,7 +6,7 @@ All endpoints require JWT authentication.
 """
 from fastapi import APIRouter, Request, HTTPException, Depends
 from pydantic import BaseModel
-from api.routers.auth import get_current_user
+from api.routers.auth import get_current_user, require_admin
 import logging
 
 router = APIRouter(prefix="/vault", tags=["Vault"])
@@ -35,7 +35,7 @@ async def get_keys(request: Request, user: dict = Depends(get_current_user)):
 
 
 @router.post("/add")
-async def add_secret(req: SecretAddRequest, request: Request, user: dict = Depends(get_current_user)):
+async def add_secret(req: SecretAddRequest, request: Request, user: dict = Depends(require_admin)):
     """Adds a new secret to the vault. Requires authentication."""
     try:
         secret_manager = request.app.state.secret_manager
@@ -55,7 +55,7 @@ async def add_secret(req: SecretAddRequest, request: Request, user: dict = Depen
 
 
 @router.put("/{key}")
-async def update_secret(key: str, req: SecretUpdateRequest, request: Request, user: dict = Depends(get_current_user)):
+async def update_secret(key: str, req: SecretUpdateRequest, request: Request, user: dict = Depends(require_admin)):
     """Updates an existing secret in the vault. Requires authentication."""
     try:
         secret_manager = request.app.state.secret_manager
@@ -74,7 +74,7 @@ async def update_secret(key: str, req: SecretUpdateRequest, request: Request, us
 
 
 @router.delete("/{key}")
-async def delete_secret(key: str, request: Request, user: dict = Depends(get_current_user)):
+async def delete_secret(key: str, request: Request, user: dict = Depends(require_admin)):
     """Deletes a secret from the vault. Requires authentication."""
     try:
         secret_manager = request.app.state.secret_manager
