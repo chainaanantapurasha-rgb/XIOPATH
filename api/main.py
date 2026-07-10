@@ -7,6 +7,7 @@ from core.secret_manager import SecretManager
 from api.routers import memory, agent, vault, dlq, auth, seed, health, session, schedule, ws, admin
 from api.routers import agents_v2, metrics, workflows, marketplace
 from api.routers import plugins as plugins_router, actions as actions_router
+from api.routers import sync as sync_router
 
 # S.3: Structured logging (replaces logging.basicConfig)
 from core.structured_logging import configure_logging, get_logger
@@ -16,6 +17,18 @@ logger = get_logger("API_MAIN")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
+    
+    # DB Fix: Auto-apply Alembic migrations so all tables exist on fresh installs.
+    # This is idempotent — if already at head, it's a no-op.
+    try:
+        from alembic.config import Config
+        from alembic import command
+        alembic_cfg = Config("alembic.ini")
+        command.upgrade(alembic_cfg, "head")
+        logger.info("Alembic migrations applied successfully (at head).")
+    except Exception as e:
+        logger.warning(f"Alembic migration skipped (may not be configured): {e}")
+    
     # Start the system memory manager which manages the sync_worker
     system_memory = MemoryManager(session_id="system_api", start_sync=True)
     db = system_memory.db
@@ -121,6 +134,9 @@ app.include_router(plugins_router.router, prefix="/api/v1")
 
 # E.2: Custom action builder endpoints
 app.include_router(actions_router.router, prefix="/api/v1")
+
+# DB Fix: Sync push/pull endpoints
+app.include_router(sync_router.router, prefix="/api/v1")
 
 @app.get("/")
 async def root():

@@ -46,11 +46,34 @@ async def deep_health_check(request: Request):
             with db.SessionLocal() as session:
                 session.execute(text("SELECT 1"))
             db_latency_ms = round((time.perf_counter() - db_start) * 1000, 2)
+            
+            # DB Fix: Verify all expected tables exist
+            expected_tables = {
+                "memory_nodes", "client_votes", "client_vote_counts", "users", "scheduled_jobs",
+                "marketplace_listings", "marketplace_reviews",
+                "agents", "agent_operations", "agent_edges", "tools",
+                "capability_grants", "events", "agent_audit_log",
+                "runtime_connections", "agent_profiles", "agent_environments", "agent_versions",
+            }
+            existing = set()
+            try:
+                rows = session.execute(text(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                )).fetchall()
+                existing = {r[0] for r in rows}
+            except Exception:
+                pass
+            missing = expected_tables - existing
+            
             checks["database"] = {
-                "status": "healthy",
+                "status": "healthy" if not missing else "degraded",
                 "type": "sqlite",
                 "latency_ms": db_latency_ms,
+                "tables_verified": len(expected_tables - missing),
+                "tables_expected": len(expected_tables),
             }
+            if missing:
+                checks["database"]["missing_tables"] = sorted(missing)
         else:
             checks["database"] = {"status": "not_configured"}
     except Exception as e:

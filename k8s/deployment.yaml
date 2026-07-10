@@ -82,6 +82,19 @@ spec:
         runAsNonRoot: true
         runAsUser: 1001
         fsGroup: 1001
+      # DB Fix: Init container runs Alembic migrations before API starts
+      initContainers:
+        - name: migrate
+          image: xiopath-api:latest
+          command: ["python", "-m", "alembic", "upgrade", "head"]
+          envFrom:
+            - configMapRef:
+                name: xiopath-config
+            - secretRef:
+                name: xiopath-secrets
+          volumeMounts:
+            - name: xiopath-data
+              mountPath: /app/data
       containers:
         - name: api
           image: xiopath-api:latest
@@ -103,7 +116,7 @@ spec:
               memory: "2Gi"
           livenessProbe:
             httpGet:
-              path: /api/v1/health/live
+              path: /api/v1/health
               port: 8000
             initialDelaySeconds: 15
             periodSeconds: 30
@@ -111,7 +124,7 @@ spec:
             failureThreshold: 3
           readinessProbe:
             httpGet:
-              path: /api/v1/health/ready
+              path: /api/v1/health/deep
               port: 8000
             initialDelaySeconds: 10
             periodSeconds: 10
