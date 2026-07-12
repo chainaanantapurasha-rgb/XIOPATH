@@ -34,9 +34,9 @@ async def process_inference_task(task_data: dict) -> dict:
         
         prompt = prompt_template.format(intent=intent, dom=dom)
         
-        # Take over Antigravity Console!
+        # Take over XIOPATH Console!
         # Runs the agy CLI in headless/print mode, but streams output LIVE for "headed" visibility
-        logger.info("Spawning Antigravity Agent (agy)... (Streaming output live!)")
+        logger.info("Spawning XIOPATH Agent (agy)... (Streaming output live!)")
         process = await asyncio.create_subprocess_exec(
             "agy", "--dangerously-skip-permissions", "--print", prompt,
             stdin=subprocess.DEVNULL,
@@ -104,5 +104,5 @@ async def worker_loop():
             await asyncio.sleep(5)
 
 if __name__ == "__main__":
-    logger.info("Starting Antigravity Headless CLI Worker...")
+    logger.info("Starting XIOPATH Headless CLI Worker...")
     asyncio.run(worker_loop())

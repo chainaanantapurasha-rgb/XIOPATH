@@ -1,5 +1,5 @@
 """
-Antigravity Orchestrator - Deployment Orchestrator (Phase 21)
+XIOPATH Orchestrator - Deployment Orchestrator (Phase 21)
 =============================================================
 High-level orchestrator that deploys swarm workers to Google Colab
 by executing browser-automated workflow graphs.
@@ -393,7 +393,7 @@ class DeploymentOrchestrator:
     def _print_banner(self):
         """Print a startup banner."""
         console.print(Panel(
-            f"[bold cyan]Antigravity Deployment Orchestrator[/bold cyan]\n"
+            f"[bold cyan]XIOPATH Deployment Orchestrator[/bold cyan]\n"
             f"[dim]Graph:[/dim] {self.graph_name}  |  "
             f"[dim]Profile:[/dim] {self.profile_mail_id or 'auto'}  |  "
             f"[dim]Server:[/dim] {self.server_url}",
@@ -405,7 +405,7 @@ class DeploymentOrchestrator:
 # ─── CLI Entrypoint ─────────────────────────────────────────────────────────
 def main():
     parser = argparse.ArgumentParser(
-        description="🛸 Antigravity Deployment Orchestrator — Deploy swarm workers to Google Colab"
+        description="🛸 XIOPATH Deployment Orchestrator — Deploy swarm workers to Google Colab"
     )
     parser.add_argument(
         "--graph",
@@ -423,7 +423,7 @@ def main():
         "--server-url",
         type=str,
         default="ws://localhost:8000/api/v1/agent/worker-stream",
-        help="WebSocket URL of the Antigravity Central Server"
+        help="WebSocket URL of the XIOPATH Central Server"
     )
     args = parser.parse_args()
 

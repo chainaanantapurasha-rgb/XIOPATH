@@ -10,7 +10,7 @@ from typing import Optional, List, Dict, Any
 from datetime import datetime
 import logging
 
-from api.routers.auth import get_current_user, require_admin
+from api.routers.auth import get_current_user, require_admin, require_worker_or_admin
 from core.ontology_models import (
     Agent, AgentOperation, AgentEdge, Tool, CapabilityGrant, Event,
     RuntimeConnection, AgentProfile, AgentEnvironment, AgentVersion,
@@ -142,7 +142,7 @@ class CreateEnvironmentRequest(BaseModel):
 async def create_agent(
     req: CreateAgentRequest,
     request: Request,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_worker_or_admin),  # Workers can self-register
 ):
     """Register a new agent in the ontology."""
     ontology = _get_ontology(request)
@@ -210,7 +210,7 @@ async def list_connections(
     """List runtime connections."""
     ontology = _get_ontology(request)
     from sqlalchemy import text
-    query = "SELECT * FROM runtime_connections WHERE 1=1"
+    query = "SELECT * FROM connections WHERE 1=1"
     params = {}
     if state:
         query += " AND state = :state"
@@ -453,7 +453,7 @@ async def get_versions(
     from sqlalchemy import text
     with ontology.db.SessionLocal() as session:
         rows = session.execute(
-            text("""SELECT * FROM agent_versions
+            text("""SELECT * FROM actor_versions
                     WHERE agent_id = :id AND branch = :branch
                     ORDER BY created_at DESC"""),
             {"id": agent_id, "branch": branch}
@@ -474,9 +474,9 @@ async def approve_version(
     ontology = _get_ontology(request)
     from sqlalchemy import text
 
-    with ontology.db.SessionLocal() as session:
+    with ontology.db.safe_transaction() as session:
         row = session.execute(
-            text("SELECT * FROM agent_versions WHERE id = :id AND agent_id = :aid"),
+            text("SELECT * FROM actor_versions WHERE id = :id AND agent_id = :aid"),
             {"id": version_id, "aid": agent_id}
         ).fetchone()
 
@@ -489,7 +489,7 @@ async def approve_version(
 
         now = utcnow()
         session.execute(
-            text("""UPDATE agent_versions
+            text("""UPDATE actor_versions
                     SET approval_status = :status, approved_by = :by, approved_at = :at
                     WHERE id = :id"""),
             {
@@ -503,17 +503,16 @@ async def approve_version(
         # If approved, mark as current and supersede old current
         if req.approval_status == "approved":
             session.execute(
-                text("""UPDATE agent_versions
+                text("""UPDATE actor_versions
                         SET is_current = 0
                         WHERE agent_id = :aid AND branch = :branch AND is_current = 1"""),
                 {"aid": agent_id, "branch": version.get("branch", "main")}
             )
             session.execute(
-                text("UPDATE agent_versions SET is_current = 1 WHERE id = :id"),
+                text("UPDATE actor_versions SET is_current = 1 WHERE id = :id"),
                 {"id": version_id}
             )
 
-        session.commit()
 
     ontology.log_event(Event(
         agent_id=agent_id,
@@ -537,17 +536,17 @@ async def rollback_version(
     from sqlalchemy import text
     import hashlib
 
-    with ontology.db.SessionLocal() as session:
+    with ontology.db.safe_transaction() as session:
         # Find target version (specified or previous)
         if target_version_id:
             row = session.execute(
-                text("SELECT * FROM agent_versions WHERE id = :id AND agent_id = :aid"),
+                text("SELECT * FROM actor_versions WHERE id = :id AND agent_id = :aid"),
                 {"id": target_version_id, "aid": agent_id}
             ).fetchone()
         else:
             # Get the second most recent approved version
             row = session.execute(
-                text("""SELECT * FROM agent_versions
+                text("""SELECT * FROM actor_versions
                         WHERE agent_id = :aid AND approval_status = 'approved'
                         ORDER BY created_at DESC LIMIT 1 OFFSET 1"""),
                 {"aid": agent_id}
@@ -584,16 +583,14 @@ async def rollback_version(
         rv_row = rollback_version.to_db_row()
         cols = ", ".join(rv_row.keys())
         placeholders = ", ".join(f":{k}" for k in rv_row.keys())
-        session.execute(text(f"INSERT INTO agent_versions ({cols}) VALUES ({placeholders})"), rv_row)
+        session.execute(text(f"INSERT INTO actor_versions ({cols}) VALUES ({placeholders})"), rv_row)
 
         # Unset previous current
         session.execute(
-            text("""UPDATE agent_versions SET is_current = 0
+            text("""UPDATE actor_versions SET is_current = 0
                     WHERE agent_id = :aid AND id != :new_id"""),
             {"aid": agent_id, "new_id": rollback_version.id}
         )
-
-        session.commit()
 
     # Record the rollback operation
     ontology.record_operation(AgentOperation(
@@ -641,9 +638,8 @@ async def create_connection(
     from sqlalchemy import text
     cols = ", ".join(row.keys())
     placeholders = ", ".join(f":{k}" for k in row.keys())
-    with ontology.db.SessionLocal() as session:
-        session.execute(text(f"INSERT INTO runtime_connections ({cols}) VALUES ({placeholders})"), row)
-        session.commit()
+    with ontology.db.safe_transaction() as session:
+        session.execute(text(f"INSERT INTO connections ({cols}) VALUES ({placeholders})"), row)
 
     return {"status": "success", "connection_id": conn.id}
 
@@ -675,9 +671,8 @@ async def create_profile(
     from sqlalchemy import text
     cols = ", ".join(row.keys())
     placeholders = ", ".join(f":{k}" for k in row.keys())
-    with ontology.db.SessionLocal() as session:
-        session.execute(text(f"INSERT INTO agent_profiles ({cols}) VALUES ({placeholders})"), row)
-        session.commit()
+    with ontology.db.safe_transaction() as session:
+        session.execute(text(f"INSERT INTO actor_profiles ({cols}) VALUES ({placeholders})"), row)
 
     return {"status": "success", "profile_id": profile.id}
 
@@ -693,7 +688,7 @@ async def get_profiles(
     from sqlalchemy import text
     with ontology.db.SessionLocal() as session:
         rows = session.execute(
-            text("SELECT * FROM agent_profiles WHERE agent_id = :id ORDER BY created_at DESC"),
+            text("SELECT * FROM actor_profiles WHERE agent_id = :id ORDER BY created_at DESC"),
             {"id": agent_id}
         ).fetchall()
         profiles = [dict(r._mapping) for r in rows]
@@ -725,9 +720,8 @@ async def create_environment(
     from sqlalchemy import text
     cols = ", ".join(row.keys())
     placeholders = ", ".join(f":{k}" for k in row.keys())
-    with ontology.db.SessionLocal() as session:
-        session.execute(text(f"INSERT INTO agent_environments ({cols}) VALUES ({placeholders})"), row)
-        session.commit()
+    with ontology.db.safe_transaction() as session:
+        session.execute(text(f"INSERT INTO bundles ({cols}) VALUES ({placeholders})"), row)
 
     return {"status": "success", "environment_id": env.id}
 

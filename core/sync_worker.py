@@ -24,6 +24,7 @@ class SyncWorker:
         self.running = False
         self.thread = None
         self._push_queue: deque = deque(maxlen=1000)
+        self._last_pull_ts: float = 0  # Tracks last successful pull timestamp
         
     def start(self):
         if not self.running:
@@ -71,11 +72,35 @@ class SyncWorker:
                         logger.warning(f"Sync push failed for '{node.get('intent', '?')}': {e}")
                         self._push_queue.appendleft(node)
                         break
+                
+                # 2. Process Pulls — fetch global updates since last pull
+                try:
+                    res = requests.get(
+                        f"{self.server_url}/sync/pull",
+                        params={
+                            "client_id": self.client_id,
+                            "since": self._last_pull_ts,
+                        },
+                        timeout=5,
+                    )
+                    if res.status_code == 200:
+                        nodes = res.json().get("nodes", [])
+                        for node_data in nodes:
+                            try:
+                                self.memory_manager.ingest_global_node(node_data)
+                            except Exception as ingest_err:
+                                logger.warning(f"Failed to ingest global node: {ingest_err}")
+                        if nodes:
+                            self._last_pull_ts = time.time()
+                            logger.info(f"Pulled and ingested {len(nodes)} global node(s).")
+                except requests.RequestException as e:
+                    logger.debug(f"Sync pull skipped (server may be unreachable): {e}")
                         
-                # 2. Sleep between cycles
+                # 3. Sleep between cycles
                 time.sleep(10)
                 
             except Exception as e:
                 logger.error(f"Sync loop error: {e}")
                 time.sleep(5)
                 continue
+

@@ -169,7 +169,6 @@ async def websocket_worker_stream(websocket: WebSocket):
     # Broadcast worker join event to dashboard
     ws_mgr = _get_ws_manager()
     if ws_mgr:
-        import asyncio
         asyncio.ensure_future(ws_mgr.broadcast("workers", {
             "type": "worker_joined",
             "worker_id": worker_id,

@@ -1,5 +1,5 @@
 """
-Antigravity Colab Virtual Worker Bot
+XIOPATH Colab Virtual Worker Bot
 =====================================
 Single-cell paste-and-run script for Google Colab.
 
@@ -8,7 +8,7 @@ Transforms a free Colab instance into an autonomous stealth worker node:
     2. Authenticate Tailscale (residential IP routing)
     3. Download + decrypt Chrome profile from Drive
     4. Launch 5-Vector Stealth Browser (UC + Xvfb + JS injection)
-    5. Connect to central Antigravity server via WebSocket
+    5. Connect to central XIOPATH server via WebSocket
     6. Process tasks (LLM inference + browser automation)
     7. Periodic profile backup to Drive (every 10 min)
     8. Heartbeat keepalive (every 30s)
@@ -34,7 +34,7 @@ import threading
 # ================================================================
 
 # Central server WebSocket URL (your Mac's Tailscale IP)
-CENTRAL_SERVER_URL = "ws://100.x.x.x:8000/api/v1/agent/worker-stream"  # @param {type:"string"}
+CENTRAL_SERVER_URL = "ws://100.x.x.x:8000/api/ws/worker"  # @param {type:"string"}
 
 # Tailscale exit node IP (the device whose residential IP you want to use)
 EXIT_NODE_IP = "100.98.229.77"  # @param {type:"string"}
@@ -61,6 +61,10 @@ CENTRAL_API_URL = "http://100.x.x.x:8000"  # @param {type:"string"}
 
 # Worker auth secret (must match XIOPATH_JWT_SECRET or WORKER_SECRET on server)
 WORKER_AUTH_SECRET = ""  # @param {type:"string"}
+
+# Dynamic capabilities matching the v5 Type Registry action_types
+# e.g., ["web_browse", "llm_inference", "python_execute"]
+WORKER_CAPABILITIES = ["web_browse", "llm_inference"]  # @param {type:"string"}
 
 # ================================================================
 # LOGGING
@@ -247,7 +251,7 @@ async def main():
         )
         agent_id = boot_integration.self_register(
             exit_node_ip=EXIT_NODE_IP,
-            capabilities=["browser", "inference"],
+            capabilities=WORKER_CAPABILITIES,
         )
         if agent_id:
             logger.info(f"✅ Ontology agent registered: {agent_id}")

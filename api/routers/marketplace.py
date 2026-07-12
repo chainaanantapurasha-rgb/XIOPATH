@@ -1,8 +1,8 @@
 """
-XIOPATH — Marketplace API (Phase M.2)
-========================================
+XIOPATH — Marketplace API (Phase M.2 + P.8)
+==========================================
 REST endpoints for publishing, browsing, searching, installing,
-and managing marketplace workflow environments.
+and managing marketplace items (workflows, knowledge, bundles, environments).
 """
 
 import json
@@ -27,6 +27,19 @@ class PublishRequest(BaseModel):
     description: Optional[str] = Field(default=None, max_length=2000)
     category: str = Field(default="automation", pattern=r"^(automation|scraping|testing|data-extraction|utility)$")
     tags: Optional[List[str]] = Field(default=None, max_length=10)
+
+
+class PublishEntityRequest(BaseModel):
+    """Universal publish request for any entity type."""
+    entity_type: str = Field(..., pattern=r"^(workflow|knowledge|bundle|environment)$")
+    entity_id: str = Field(..., min_length=1)
+    title: str = Field(..., min_length=1, max_length=200)
+    description: Optional[str] = Field(default=None, max_length=2000)
+    category: str = Field(default="automation")
+    tags: Optional[List[str]] = None
+    version: str = "1.0.0"
+    license: str = "MIT"
+    dependencies: Optional[List[str]] = None
 
 
 class ReviewRequest(BaseModel):
@@ -90,7 +103,7 @@ async def publish_environment(
     listing_id = _uuid7()
     now = _utcnow()
 
-    with db.SessionLocal() as session:
+    with db.safe_transaction() as session:
         session.execute(text("""
             INSERT INTO marketplace_listings
             (id, environment_id, title, description, category, tags,
@@ -108,7 +121,6 @@ async def publish_environment(
             "published": now,
             "state": "active",
         })
-        session.commit()
 
     # Update environment visibility
     env_mgr.update_environment(req.environment_id, visibility="marketplace", is_portable=True)
@@ -117,6 +129,78 @@ async def publish_environment(
     return {
         "listing_id": listing_id,
         "environment_id": req.environment_id,
+        "title": req.title,
+        "status": "published",
+    }
+
+
+@router.post("/publish/entity")
+async def publish_entity(
+    req: PublishEntityRequest,
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    """Publish any entity type (workflow, knowledge, bundle) to the marketplace."""
+    from sqlalchemy import text
+    db = _get_db(request)
+
+    # Verify entity exists
+    table_map = {
+        "workflow": "workflows",
+        "knowledge": "knowledge_nodes",
+        "bundle": "bundles",
+        "environment": "bundles",
+    }
+    table = table_map.get(req.entity_type)
+    if not table:
+        raise HTTPException(400, f"Invalid entity_type: {req.entity_type}")
+
+    with db.SessionLocal() as session:
+        entity = session.execute(
+            text(f"SELECT id FROM {table} WHERE id = :id"),
+            {"id": req.entity_id}
+        ).fetchone()
+        if not entity:
+            raise HTTPException(404, f"{req.entity_type} not found")
+
+        # Check not already listed
+        existing = session.execute(
+            text("SELECT id FROM marketplace_listings WHERE entity_id = :eid AND entity_type = :etype"),
+            {"eid": req.entity_id, "etype": req.entity_type}
+        ).fetchone()
+        if existing:
+            raise HTTPException(409, f"{req.entity_type} already published")
+
+    listing_id = _uuid7()
+    now = _utcnow()
+
+    with db.safe_transaction() as session:
+        session.execute(text("""
+            INSERT INTO marketplace_listings
+            (id, entity_type, entity_id, title, description, category, tags,
+             version, license, dependencies, creator_id, published_at, state, install_count, avg_rating)
+            VALUES (:id, :etype, :eid, :title, :desc, :cat, :tags,
+                    :version, :license, :deps, :creator, :published, 'active', 0, 0.0)
+        """), {
+            "id": listing_id,
+            "etype": req.entity_type,
+            "eid": req.entity_id,
+            "title": req.title,
+            "desc": req.description or "",
+            "cat": req.category,
+            "tags": json.dumps(req.tags or []),
+            "version": req.version,
+            "license": req.license,
+            "deps": json.dumps(req.dependencies or []),
+            "creator": user["sub"],
+            "published": now,
+        })
+
+    logger.info(f"Published {req.entity_type} listing {listing_id}")
+    return {
+        "listing_id": listing_id,
+        "entity_type": req.entity_type,
+        "entity_id": req.entity_id,
         "title": req.title,
         "status": "published",
     }
@@ -280,12 +364,11 @@ async def install_listing(
     )
 
     # Increment install count
-    with db.SessionLocal() as session:
+    with db.safe_transaction() as session:
         session.execute(
             text("UPDATE marketplace_listings SET install_count = install_count + 1 WHERE id = :id"),
             {"id": listing_id},
         )
-        session.commit()
 
     logger.info(f"User {user['sub']} installed listing {listing_id} as env {new_env_id}")
     return {
@@ -319,12 +402,11 @@ async def unpublish_listing(
     if listing["creator_id"] != user["sub"]:
         raise HTTPException(status_code=403, detail="Only the creator can unpublish")
 
-    with db.SessionLocal() as session:
+    with db.safe_transaction() as session:
         session.execute(
             text("UPDATE marketplace_listings SET state = 'archived' WHERE id = :id"),
             {"id": listing_id},
         )
-        session.commit()
 
     return {"status": "archived", "listing_id": listing_id}
 
@@ -381,7 +463,7 @@ async def add_review(
     review_id = _uuid7()
     now = _utcnow()
 
-    with db.SessionLocal() as session:
+    with db.safe_transaction() as session:
         # Check existing review
         existing = session.execute(
             text("SELECT id, rating FROM marketplace_reviews WHERE listing_id = :lid AND reviewer_id = :uid"),
@@ -418,7 +500,5 @@ async def add_review(
                 text("UPDATE marketplace_listings SET rating_sum = rating_sum + :rating, review_count = review_count + 1 WHERE id = :lid"),
                 {"rating": req.rating, "lid": listing_id},
             )
-
-        session.commit()
 
     return {"status": "reviewed", "listing_id": listing_id, "rating": req.rating}

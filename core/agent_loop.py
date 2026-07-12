@@ -13,15 +13,15 @@ logger = logging.getLogger(__name__)
 from core.browser_controller import PlaywrightController
 from core.dom_inspector import DOMInspector
 from core.gemini_engine import GeminiEngine
-from core.memory_manager import MemoryManager
+from core.memory_manager import MemoryManager  # Legacy fallback
 from core.llm_preprocessor import PreFlightValidator
-from core.plugin_manager import PluginManager
+from core.plugin_registry import PluginRegistry
 
 console = Console()
 
-class AgentLoop:
+class ActorLoop:
     """
-    Retrieval-Augmented Execution (RAE) Agent Loop.
+    Retrieval-Augmented Execution (RAE) Actor Loop.
     Supports Continuous Chat, Tiered Long-Term Action Memory, and Semantic Workflow Graphs.
     """
     def __init__(self, session_id: str, llm: GeminiEngine, enable_screenshots: bool = False, record_video: bool = True,
@@ -35,7 +35,21 @@ class AgentLoop:
         self.enable_screenshots = enable_screenshots
         self.record_video = record_video
         self.llm = llm
-        self.memory = MemoryManager(session_id=session_id)
+        # v5.0: Use KnowledgeManager via MemoryBridge, fall back to legacy MemoryManager
+        try:
+            from pathlib import Path
+            from core.database import DatabaseManager
+            from core.type_registry import TypeRegistry
+            from core.knowledge_manager import KnowledgeManager
+            from core.memory_bridge import MemoryBridge
+            _db = DatabaseManager(Path('data/xiopath.db'))
+            _tr = TypeRegistry(_db)
+            _km = KnowledgeManager(_db, type_registry=_tr)
+            self.memory = MemoryBridge(session_id=session_id, knowledge_manager=_km, db=_db)
+            logger.info('v5.0 KnowledgeManager wired via MemoryBridge')
+        except Exception as e:
+            logger.warning(f'v5.0 bridge unavailable ({e}), falling back to legacy MemoryManager')
+            self.memory = MemoryManager(session_id=session_id)
         self.preflight_validator = PreFlightValidator(llm)
         
         self.current_footprint = []
@@ -53,10 +67,13 @@ class AgentLoop:
         
         from core.secret_manager import SecretManager
         self.secret_manager = SecretManager()
-        self.consecutive_failures = 0 # Phase 7: Circuit Breaker
-        self.max_consecutive_failures = 3
+        # Phase 7 → Enterprise Circuit Breaker (3-state: CLOSED/OPEN/HALF_OPEN)
+        from core.resilience import registry as _resilience_registry
+        self._breaker = _resilience_registry.get("browser_default")
         
-        self.plugin_manager = PluginManager() # Phase 11: Dynamic Action Healing
+        self.plugin_manager = PluginRegistry() # Phase 11 → E.1: Full Plugin Registry with lifecycle
+        self.plugin_manager.load_all()         # Discover, load, and enable all plugins
+        self._parallel_semaphore = asyncio.Semaphore(4)  # W.5: Max 4 concurrent parallel branches
         
         self.system_instruction = """
         You are a highly advanced AI browser agent.
@@ -449,7 +466,7 @@ class AgentLoop:
                 console.print(f"[green]🧠 AI Heal: {action} {params}[/green]")
                 result = await self._execute_playwright_action(action, params, node_map)
                 if result is not False:
-                    self.consecutive_failures = 0
+                    self._breaker.record_success()
                     return True
         except Exception as e:
             logger.warning(f"AI self-healing failed for '{node.get('intent')}': {e}")
@@ -457,8 +474,12 @@ class AgentLoop:
         return False
 
     async def _execute_workflow_graph(self, node: Dict, execution_context: Dict = None,
-                                       _visited: set = None, _depth: int = 0) -> bool:
+                                       _visited: set = None, _depth: int = 0,
+                                       pause_event: "asyncio.Event" = None) -> bool:
         """Recursively executes the Linked Action Graph from Federated Memory."""
+        # W.4: Per-node pause checkpoint — blocks if workflow is paused
+        if pause_event is not None:
+            await pause_event.wait()
         # W.1: Cycle detection during execution
         _visited = _visited if _visited is not None else set()
         node_id = node.get('id') or node.get('intent', '')
@@ -475,10 +496,10 @@ class AgentLoop:
             self._write_to_dlq(node, f"Max execution depth {MAX_EXECUTION_DEPTH} exceeded")
             return False
         
-        # Phase 7: Circuit Breaker
-        if self.consecutive_failures >= self.max_consecutive_failures:
-            console.print(f"[bold red]🛑 CIRCUIT BREAKER TRIPPED! Halt execution.[/bold red]")
-            self._write_to_dlq(node, "Max consecutive failures exceeded during graph execution.")
+        # Phase 7 → Enterprise Circuit Breaker
+        if not self._breaker.allow_request():
+            console.print(f"[bold red]🛑 CIRCUIT BREAKER OPEN ({self._breaker.name})! Halt execution.[/bold red]")
+            self._write_to_dlq(node, f"Circuit breaker '{self._breaker.name}' is OPEN — too many consecutive failures.")
             return False
             
         console.print(f"[bold magenta]🚀 Executing Workflow Graph Node: {node['intent']} (depth={_depth})[/bold magenta]")
@@ -560,7 +581,7 @@ class AgentLoop:
             
             if sub_graph:
                 # Recursively execute the sub-graph with shared visited set (W.1: cross-workflow cycle detection)
-                sub_success = await self._execute_workflow_graph(sub_graph, execution_context, _visited, _depth + 1)
+                sub_success = await self._execute_workflow_graph(sub_graph, execution_context, _visited, _depth + 1, pause_event)
                 if not sub_success:
                     console.print(f"[bold red]❌ Sub-Workflow '{target_intent}' Failed![/bold red]")
                     return False
@@ -588,16 +609,21 @@ class AgentLoop:
             if action_type == 'done':
                 return True
                 
-            # Phase 7: Reset failures on success
-            self.consecutive_failures = 0
+            # Phase 7: Record success in circuit breaker
+            self._breaker.record_success()
             
             if node.get("next_nodes") and len(node["next_nodes"]) > 0:
                 # W.5: Dynamic Parallel Execution for independent branches
                 if node.get('execution_mode') == 'parallel' and len(node['next_nodes']) > 1:
-                    console.print(f"[bold cyan]⚡ Parallel Execution: Launching {len(node['next_nodes'])} branches...[/bold cyan]")
+                    console.print(f"[bold cyan]⚡ Parallel Execution: Launching {len(node['next_nodes'])} branches (max {self._parallel_semaphore._value} concurrent)...[/bold cyan]")
+
+                    async def _guarded_branch(branch, ctx, visited, depth, pe):
+                        async with self._parallel_semaphore:
+                            return await self._execute_workflow_graph(branch, ctx, visited, depth, pe)
+
                     tasks = [
-                        self._execute_workflow_graph(
-                            branch, execution_context.copy(), _visited.copy(), _depth + 1
+                        _guarded_branch(
+                            branch, execution_context.copy(), _visited.copy(), _depth + 1, pause_event
                         )
                         for branch in node['next_nodes']
                     ]
@@ -618,7 +644,7 @@ class AgentLoop:
                     next_node_dict = next((n for n in node["next_nodes"] if n['intent'] == chosen_intent), node["next_nodes"][0])
                     
                 self.active_graph_parent_intent = node['intent']
-                return await self._execute_workflow_graph(next_node_dict, execution_context, _visited, _depth + 1)
+                return await self._execute_workflow_graph(next_node_dict, execution_context, _visited, _depth + 1, pause_event)
             else:
                 self.active_graph_parent_intent = None
                 return True # End of graph
@@ -632,13 +658,13 @@ class AgentLoop:
                         chosen_intent = self.preflight_validator.evaluate_branch(available_next_intents, self.workflow_vars)
                         next_node_dict = next((n for n in node["next_nodes"] if n['intent'] == chosen_intent), node["next_nodes"][0])
                     self.active_graph_parent_intent = node['intent']
-                    return await self._execute_workflow_graph(next_node_dict, execution_context, _visited, _depth + 1)
+                    return await self._execute_workflow_graph(next_node_dict, execution_context, _visited, _depth + 1, pause_event)
                 self.active_graph_parent_intent = None
                 return True
             
             # W.3: Two-Tiered AI Fallback Chain
-            self.consecutive_failures += 1
-            console.print(f"[bold red]❌ Graph Node Failed! ({self.consecutive_failures}/{self.max_consecutive_failures})[/bold red]")
+            self._breaker.record_failure()
+            console.print(f"[bold red]❌ Graph Node Failed! (breaker: {self._breaker.state.value})[/bold red]")
             
             # Tier 1: AI Self-Healing
             console.print("[yellow]🧠 Tier 1 Fallback: AI Self-Healing...[/yellow]")
@@ -648,7 +674,7 @@ class AgentLoop:
                 if node.get("next_nodes") and len(node["next_nodes"]) > 0:
                     next_node_dict = node["next_nodes"][0]
                     self.active_graph_parent_intent = node['intent']
-                    return await self._execute_workflow_graph(next_node_dict, execution_context, _visited, _depth + 1)
+                    return await self._execute_workflow_graph(next_node_dict, execution_context, _visited, _depth + 1, pause_event)
                 return True
             
             # Tier 2: Plugin-based healing (if defined)
@@ -660,13 +686,13 @@ class AgentLoop:
                     if node.get("next_nodes") and len(node["next_nodes"]) > 0:
                         next_node_dict = node["next_nodes"][0]
                         self.active_graph_parent_intent = node['intent']
-                        return await self._execute_workflow_graph(next_node_dict, execution_context, _visited, _depth + 1)
+                        return await self._execute_workflow_graph(next_node_dict, execution_context, _visited, _depth + 1, pause_event)
                     return True
             
             # All tiers exhausted
             self.last_failure_context = f"Failed to execute cached node: {node['intent']}"
-            if self.consecutive_failures >= self.max_consecutive_failures:
-                console.print(f"[bold red]🛑 CIRCUIT BREAKER TRIPPED during fallback chain![/bold red]")
+            if not self._breaker.allow_request():
+                console.print(f"[bold red]🛑 CIRCUIT BREAKER OPEN during fallback chain![/bold red]")
                 self._write_to_dlq(node, self.last_failure_context)
                 self.workflow_vars = {}  # E-06: Prevent leaked vars
                 
@@ -714,7 +740,7 @@ class AgentLoop:
         url = self.browser.page.url
         console.print(f"[cyan]Current URL:[/cyan] {url}")
         # E-07: Reset circuit breaker for each new user command
-        self.consecutive_failures = 0
+        self._breaker.reset()  # E-07: Reset circuit breaker for each new user command
         
         # --- Pre-flight Validation State Check ---
         if self.pending_workflow_graph:
@@ -917,3 +943,8 @@ class AgentLoop:
             logger.error(f"LLM generation failed: {e}", exc_info=True)
             
         return False
+
+
+# ── Backward-compatible alias (v5.0 migration) ──────────────────────────────
+# All existing imports of `from core.agent_loop import AgentLoop` continue to work.
+AgentLoop = ActorLoop

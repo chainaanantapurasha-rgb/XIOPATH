@@ -10,6 +10,7 @@ import {
   Loader2, RefreshCw, Lock, ShieldCheck, X, Save, Copy, Check
 } from 'lucide-react';
 import api from '../../lib/api';
+import ModalPortal from '../../components/ModalPortal';
 
 export default function VaultPage() {
   const [keys, setKeys] = useState([]);
@@ -247,17 +248,18 @@ export default function VaultPage() {
 
       {/* ─── Add Modal ────────────────────────────── */}
       {(showAddModal || editingKey) && (
-        <>
-          <div onClick={() => { setShowAddModal(false); setEditingKey(null); }}
-            style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)', zIndex: 'var(--xp-z-overlay)' }}
-            className="xp-animate-fade-in"
-          />
-          <div style={{
-            position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)',
-            background: 'var(--xp-bg-elevated)', border: '1px solid var(--xp-border-default)',
-            borderRadius: 'var(--xp-radius-xl)', padding: 'var(--xp-space-6)',
-            width: '100%', maxWidth: '420px', boxShadow: 'var(--xp-shadow-xl)', zIndex: 'var(--xp-z-overlay)',
-          }} className="xp-animate-scale-in">
+        <ModalPortal>
+          <div style={{ position: 'fixed', inset: 0, zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 'var(--xp-space-4)' }}>
+            <div onClick={() => { setShowAddModal(false); setEditingKey(null); }}
+              style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)' }}
+              className="xp-animate-fade-in"
+            />
+            <div style={{
+              position: 'relative',
+              background: 'var(--xp-bg-elevated)', border: '1px solid var(--xp-border-default)',
+              borderRadius: 'var(--xp-radius-xl)', padding: 'var(--xp-space-6)',
+              width: '100%', maxWidth: '420px', boxShadow: 'var(--xp-shadow-xl)',
+            }} className="xp-animate-scale-in">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--xp-space-5)' }}>
               <h3 style={{ margin: 0 }}>{editingKey ? `Update: ${editingKey}` : 'Add Secret'}</h3>
               <button className="xp-btn xp-btn-ghost xp-btn-icon" onClick={() => { setShowAddModal(false); setEditingKey(null); }}>
@@ -304,7 +306,8 @@ export default function VaultPage() {
               </button>
             </div>
           </div>
-        </>
+          </div>
+        </ModalPortal>
       )}
     </div>
   );

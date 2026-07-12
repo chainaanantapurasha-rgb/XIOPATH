@@ -136,3 +136,57 @@ async def list_workflow_history(
     orchestrator = _get_orchestrator(request)
     all_execs = orchestrator.list_all(limit=limit)
     return {"workflows": all_execs, "count": len(all_execs)}
+
+
+# ── MasterWorkflowAgent: Goal Decomposition ───────────────────────────
+
+class GoalRequest(BaseModel):
+    goal: str = Field(..., min_length=1, max_length=1000, description="High-level goal to decompose and execute")
+    context: Optional[Dict] = Field(default=None, description="Additional context for the goal")
+
+
+def _get_or_create_mwa(request: Request):
+    """Lazy-initialize MasterWorkflowAgent on first request."""
+    mwa = getattr(request.app.state, 'master_workflow_agent', None)
+    if mwa is not None:
+        return mwa
+
+    # Lazy init: requires llm and a workflow_orchestrator agent_loop
+    llm = getattr(request.app.state, 'llm', None)
+    orchestrator = getattr(request.app.state, 'workflow_orchestrator', None)
+    if not llm or not orchestrator:
+        raise HTTPException(
+            status_code=503,
+            detail="MasterWorkflowAgent cannot be initialized — LLM or orchestrator not available",
+        )
+
+    try:
+        from core.master_workflow_agent import MasterWorkflowAgent
+        mwa = MasterWorkflowAgent(llm, orchestrator.agent_loop)
+        request.app.state.master_workflow_agent = mwa
+        logger.info("MasterWorkflowAgent lazily initialized on first /goal request.")
+        return mwa
+    except Exception as e:
+        logger.error(f"Failed to initialize MasterWorkflowAgent: {e}")
+        raise HTTPException(status_code=503, detail=f"MasterWorkflowAgent init failed: {e}")
+
+
+@router.post("/goal")
+async def execute_goal(
+    req: GoalRequest,
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    """Decompose a high-level goal into a workflow DAG and execute it."""
+    mwa = _get_or_create_mwa(request)
+    try:
+        result = await mwa.execute_goal(req.goal, req.context)
+        return {
+            "status": "completed",
+            "goal": req.goal,
+            "result": result,
+        }
+    except Exception as e:
+        logger.error(f"Goal execution failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+

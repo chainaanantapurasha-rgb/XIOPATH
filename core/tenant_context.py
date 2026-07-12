@@ -81,12 +81,15 @@ def remap_vault_references(data: Dict, executor_namespace: str) -> Dict:
 
 
 def _remap_recursive(obj, namespace: str):
-    """Recursively walk and annotate vault:// references."""
+    """Recursively walk and annotate vault:// references with executor namespace."""
     if isinstance(obj, dict):
         for key, value in obj.items():
             if isinstance(value, str) and value.startswith("vault://"):
-                # Annotate with executor namespace (key stays the same)
-                obj[key] = value  # The actual resolution happens at execution time
+                # Extract the key name and prefix with namespace for tenant isolation
+                vault_key = value.replace("vault://", "").strip()
+                # Only annotate if not already namespaced
+                if "/" not in vault_key:
+                    obj[key] = f"vault://{namespace}/{vault_key}"
             elif isinstance(value, (dict, list)):
                 _remap_recursive(value, namespace)
     elif isinstance(obj, list):

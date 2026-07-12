@@ -10,6 +10,7 @@ import {
   Loader2, X, Save, CheckCircle, AlertTriangle, Zap, Globe
 } from 'lucide-react';
 import api from '../../lib/api';
+import ModalPortal from '../../components/ModalPortal';
 
 const CRON_PRESETS = [
   { label: 'Every 5 minutes', cron: '*/5 * * * *' },
@@ -78,35 +79,39 @@ export default function SchedulePage() {
     setFormError('');
 
     const newJob = {
-      id: `sched_${Date.now().toString(36)}`,
       name: formName, url: formUrl, intent: formIntent,
       cron: formCron, enabled: formEnabled,
-      last_run: null, next_run: new Date(Date.now() + 3600000).toISOString(),
-      status: 'scheduled', run_count: 0,
     };
 
     try {
       await api.post('/schedule/jobs', newJob);
-    } catch {
-      // Save locally if API not available
+      fetchJobs();
+      setShowModal(false);
+      resetForm();
+    } catch (e) {
+      setFormError('Failed to create job.');
+    } finally {
+      setFormLoading(false);
     }
-
-    saveLocally([...jobs, newJob]);
-    setShowModal(false);
-    resetForm();
-    setFormLoading(false);
   };
 
-  const toggleJob = (id) => {
-    const updated = jobs.map((j) =>
-      j.id === id ? { ...j, enabled: !j.enabled, status: !j.enabled ? 'scheduled' : 'paused' } : j
-    );
-    saveLocally(updated);
+  const toggleJob = async (id) => {
+    try {
+      await api.put(`/schedule/jobs/${id}/toggle`);
+      fetchJobs();
+    } catch (e) {
+      console.error('Failed to toggle job', e);
+    }
   };
 
-  const deleteJob = (id) => {
+  const deleteJob = async (id) => {
     if (!confirm('Delete this scheduled job? This cannot be undone.')) return;
-    saveLocally(jobs.filter((j) => j.id !== id));
+    try {
+      await api.delete(`/schedule/jobs/${id}`);
+      fetchJobs();
+    } catch (e) {
+      console.error('Failed to delete job', e);
+    }
   };
 
   const resetForm = () => {
@@ -257,17 +262,18 @@ export default function SchedulePage() {
 
       {/* ─── Create Modal ─────────────────────────── */}
       {showModal && (
-        <>
-          <div onClick={() => setShowModal(false)}
-            style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)', zIndex: 'var(--xp-z-overlay)' }}
-            className="xp-animate-fade-in"
-          />
-          <div style={{
-            position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)',
-            background: 'var(--xp-bg-elevated)', border: '1px solid var(--xp-border-default)',
-            borderRadius: 'var(--xp-radius-xl)', padding: 'var(--xp-space-6)',
-            width: '100%', maxWidth: '480px', boxShadow: 'var(--xp-shadow-xl)', zIndex: 'var(--xp-z-overlay)',
-          }} className="xp-animate-scale-in">
+        <ModalPortal>
+          <div style={{ position: 'fixed', inset: 0, zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 'var(--xp-space-4)' }}>
+            <div onClick={() => setShowModal(false)}
+              style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)' }}
+              className="xp-animate-fade-in"
+            />
+            <div style={{
+              position: 'relative',
+              background: 'var(--xp-bg-elevated)', border: '1px solid var(--xp-border-default)',
+              borderRadius: 'var(--xp-radius-xl)', padding: 'var(--xp-space-6)',
+              width: '100%', maxWidth: '480px', boxShadow: 'var(--xp-shadow-xl)',
+            }} className="xp-animate-scale-in">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--xp-space-5)' }}>
               <h3 style={{ margin: 0 }}>New Scheduled Job</h3>
               <button className="xp-btn xp-btn-ghost xp-btn-icon" onClick={() => setShowModal(false)}><X size={18} /></button>
@@ -324,7 +330,8 @@ export default function SchedulePage() {
               </button>
             </div>
           </div>
-        </>
+          </div>
+        </ModalPortal>
       )}
     </div>
   );

@@ -145,9 +145,10 @@ class TestTenantContext:
         from core.tenant_context import remap_vault_references
         data = {"email": "vault://login_email", "name": "literal", "nested": {"pw": "vault://pw"}}
         remapped = remap_vault_references(data, "vault_user2")
-        assert remapped["email"] == "vault://login_email"
+        # Fix 3.3: vault refs are now annotated with executor namespace
+        assert remapped["email"] == "vault://vault_user2/login_email"
         assert remapped["name"] == "literal"
-        assert remapped["nested"]["pw"] == "vault://pw"
+        assert remapped["nested"]["pw"] == "vault://vault_user2/pw"
 
     def test_tenant_to_dict(self):
         from core.tenant_context import TenantContext

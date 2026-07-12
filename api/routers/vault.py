@@ -35,7 +35,7 @@ async def get_keys(request: Request, user: dict = Depends(get_current_user)):
 
 
 @router.post("/add")
-async def add_secret(req: SecretAddRequest, request: Request, user: dict = Depends(require_admin)):
+async def add_secret(req: SecretAddRequest, request: Request, user: dict = Depends(get_current_user)):
     """Adds a new secret to the vault. Requires authentication."""
     try:
         secret_manager = request.app.state.secret_manager
@@ -55,7 +55,7 @@ async def add_secret(req: SecretAddRequest, request: Request, user: dict = Depen
 
 
 @router.put("/{key}")
-async def update_secret(key: str, req: SecretUpdateRequest, request: Request, user: dict = Depends(require_admin)):
+async def update_secret(key: str, req: SecretUpdateRequest, request: Request, user: dict = Depends(get_current_user)):
     """Updates an existing secret in the vault. Requires authentication."""
     try:
         secret_manager = request.app.state.secret_manager
@@ -74,7 +74,7 @@ async def update_secret(key: str, req: SecretUpdateRequest, request: Request, us
 
 
 @router.delete("/{key}")
-async def delete_secret(key: str, request: Request, user: dict = Depends(require_admin)):
+async def delete_secret(key: str, request: Request, user: dict = Depends(get_current_user)):
     """Deletes a secret from the vault. Requires authentication."""
     try:
         secret_manager = request.app.state.secret_manager
@@ -88,21 +88,6 @@ async def delete_secret(key: str, request: Request, user: dict = Depends(require
         return {"status": "success", "message": f"Secret '{key}' deleted successfully."}
     except HTTPException:
         raise
-    except AttributeError:
-        # If delete_secret is not implemented, do it manually
-        try:
-            import json
-            with open(secret_manager.vault_path, 'r') as f:
-                data = json.load(f)
-            if key in data:
-                del data[key]
-                with open(secret_manager.vault_path, 'w') as f:
-                    json.dump(data, f, indent=2)
-            logger.info(f"Vault: Secret '{key}' deleted by user {user.get('sub')}")
-            return {"status": "success", "message": f"Secret '{key}' deleted successfully."}
-        except Exception as e:
-            logger.error(f"Failed to delete secret: {e}")
-            raise HTTPException(status_code=500, detail=str(e))
     except Exception as e:
         logger.error(f"Failed to delete secret: {e}")
         raise HTTPException(status_code=500, detail=str(e))

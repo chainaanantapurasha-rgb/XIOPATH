@@ -4,7 +4,7 @@ Encrypted Chrome Profile Manager for Colab Worker Bots
 Handles Chrome profile load/save with Fernet encryption (.xio format).
 
 Ported from XIO_VERSE ProfileManager + SecurityModule, integrated with
-Antigravity's existing SecretManager for shared vault key.
+XIOPATH's existing SecretManager for shared vault key.
 
 Profile lifecycle:
     1. Download .xio from Drive (see drive_sync.py)
@@ -29,7 +29,7 @@ class ColabProfileManager:
     """
     Manages encrypted Chrome profiles (.xio) for ephemeral Colab environments.
 
-    Uses Fernet symmetric encryption (same as Antigravity's SecretManager)
+    Uses Fernet symmetric encryption (same as XIOPATH's SecretManager)
     so the same vault key can encrypt both API secrets and Chrome profiles.
     """
 

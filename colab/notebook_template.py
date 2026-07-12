@@ -31,7 +31,7 @@ def run(cmd, silent=False):
     return "\n".join(lines), p.returncode
 
 print("=" * 60)
-print("🚀 Antigravity Colab Worker Bootstrap")
+print("🚀 XIOPATH Colab Worker Bootstrap")
 print("   Worker ID: __WORKER_ID__")
 print("=" * 60)
 

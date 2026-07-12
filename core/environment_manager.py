@@ -34,7 +34,7 @@ def _utcnow() -> str:
 class EnvironmentManager:
     """
     Manages portable workflow environments:
-    - CRUD on the agent_environments table
+    - CRUD on the bundles table
     - Bundle serialization (.xio-env format)
     - Bundle restoration with vault remapping
     """
@@ -60,7 +60,7 @@ class EnvironmentManager:
 
         with self.db.SessionLocal() as session:
             session.execute(text("""
-                INSERT INTO agent_environments
+                INSERT INTO bundles
                 (id, agent_id, environment_type, manifest, storage_backend,
                  storage_path, is_portable, visibility, compatible_runtimes,
                  created_at, version, state)
@@ -90,7 +90,7 @@ class EnvironmentManager:
         """Get a single environment by ID."""
         with self.db.SessionLocal() as session:
             row = session.execute(
-                text("SELECT * FROM agent_environments WHERE id = :id"),
+                text("SELECT * FROM bundles WHERE id = :id"),
                 {"id": env_id}
             ).mappings().first()
             return dict(row) if row else None
@@ -116,7 +116,7 @@ class EnvironmentManager:
         where_clause = " AND ".join(conditions)
         with self.db.SessionLocal() as session:
             rows = session.execute(
-                text(f"SELECT * FROM agent_environments WHERE {where_clause} ORDER BY created_at DESC LIMIT :limit"),
+                text(f"SELECT * FROM bundles WHERE {where_clause} ORDER BY created_at DESC LIMIT :limit"),
                 params,
             ).mappings().fetchall()
             return [dict(r) for r in rows]
@@ -137,7 +137,7 @@ class EnvironmentManager:
         safe_fields["id"] = env_id
         with self.db.SessionLocal() as session:
             result = session.execute(
-                text(f"UPDATE agent_environments SET {set_clause} WHERE id = :id"),
+                text(f"UPDATE bundles SET {set_clause} WHERE id = :id"),
                 safe_fields,
             )
             session.commit()
@@ -190,7 +190,7 @@ class EnvironmentManager:
                 component_type="ai_context",
                 name="environment_config",
                 data=db_manifest,
-                metadata={"source": "agent_environments"},
+                metadata={"source": "bundles"},
             ))
 
         manifest = BundleManifest(

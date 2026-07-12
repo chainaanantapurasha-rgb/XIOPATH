@@ -5,7 +5,7 @@ Ontology-aware lifecycle hooks for colab workers.
 
 This module provides functions that the colab_worker.py calls at each boot
 stage. It communicates with the central API server (v2) to:
-  1. Self-register as an agent on first boot
+  1. Self-register as an actor on first boot
   2. Restore profile & Tailscale config from ontology records
   3. Record lifecycle operations (boot, connect, disconnect, shutdown)
   4. Send keepalive heartbeats
@@ -54,11 +54,11 @@ class WorkerBootIntegration:
         profile_id: str = "",
     ):
         self.server_base_url = server_base_url.rstrip("/")
-        self.api_base = f"{self.server_base_url}/api/v2/agents"
+        self.api_base = f"{self.server_base_url}/api/v2/actors"
         self.worker_id = worker_id
         self.worker_secret = worker_secret or os.environ.get("WORKER_SECRET", "")
         self.profile_id = profile_id or worker_id
-        self.agent_id: Optional[str] = None
+        self.actor_id: Optional[str] = None
         self._keepalive_thread: Optional[threading.Thread] = None
         self._keepalive_running = False
 
@@ -76,7 +76,8 @@ class WorkerBootIntegration:
             token = pyjwt.encode(
                 {
                     "sub": self.worker_id,
-                    "role": "admin",  # Workers need admin to self-register
+                    "role": "worker",             # Dedicated worker role (not admin)
+                    "token_type": "worker_service", # Distinguishes from user tokens
                     "type": "worker",
                 },
                 self.worker_secret or os.environ.get("XIOPATH_JWT_SECRET", "xiopath-dev-secret-change-in-production"),
@@ -118,24 +119,24 @@ class WorkerBootIntegration:
         capabilities: list = None,
     ) -> Optional[str]:
         """
-        Register this worker as an agent in the ontology.
+        Register this worker as an actor in the ontology.
 
-        First checks if an agent with this worker_id alias already exists.
-        If so, updates its state to 'active'. Otherwise creates a new agent.
+        First checks if an actor with this worker_id alias already exists.
+        If so, updates its state to 'active'. Otherwise creates a new actor.
 
-        Returns the agent_id.
+        Returns the actor_id.
         """
         logger.info(f"🔗 Self-registering worker '{self.worker_id}' in ontology...")
 
         # Check if already registered
-        result = self._api_call("GET", f"?agent_type=compute")
+        result = self._api_call("GET", f"?actor_type=compute")
         if result:
-            for agent in result.get("agents", []):
-                if agent.get("alias") == self.worker_id or agent.get("id") == self.worker_id:
-                    self.agent_id = agent["id"]
-                    logger.info(f"✅ Worker already registered: {self.agent_id}")
+            for actor in result.get("actors", []):
+                if actor.get("alias") == self.worker_id or actor.get("id") == self.worker_id:
+                    self.actor_id = actor["id"]
+                    logger.info(f"✅ Worker already registered: {self.actor_id}")
                     # Update state to active
-                    self._api_call("PATCH", f"/{self.agent_id}", {
+                    self._api_call("PATCH", f"/{self.actor_id}", {
                         "state": "active",
                         "health_status": "healthy",
                         "runtime_args": {
@@ -146,19 +147,19 @@ class WorkerBootIntegration:
                         },
                     })
                     # Record boot operation
-                    self._api_call("POST", f"/{self.agent_id}/operations", {
+                    self._api_call("POST", f"/{self.actor_id}/operations", {
                         "operation": "initiation",
                         "to_state": "active",
                         "trigger": "worker_boot",
                         "rationale": f"Worker {self.worker_id} re-booted",
                         "outcome": "success",
                     })
-                    return self.agent_id
+                    return self.actor_id
 
-        # Register as new agent
+        # Register as new actor
         result = self._api_call("POST", "", {
-            "agent_type": "compute",
-            "agent_subtype": "colab_runtime",
+            "actor_type": "compute",
+            "actor_subtype": "colab_runtime",
             "alias": self.worker_id,
             "role": "worker",
             "config": {
@@ -174,11 +175,11 @@ class WorkerBootIntegration:
         })
 
         if result and result.get("id"):
-            self.agent_id = result["id"]
-            logger.info(f"✅ Worker registered: {self.agent_id}")
+            self.actor_id = result["id"]
+            logger.info(f"✅ Worker registered: {self.actor_id}")
 
             # Record initiation operation
-            self._api_call("POST", f"/{self.agent_id}/operations", {
+            self._api_call("POST", f"/{self.actor_id}/operations", {
                 "operation": "initiation",
                 "from_state": "designed",
                 "to_state": "active",
@@ -187,7 +188,7 @@ class WorkerBootIntegration:
                 "outcome": "success",
             })
 
-            return self.agent_id
+            return self.actor_id
         else:
             logger.warning("⚠️ Self-registration failed. Worker will continue standalone.")
             return None
@@ -201,10 +202,10 @@ class WorkerBootIntegration:
         Query the ontology for profiles associated with this worker.
         Returns list of profile records for the caller to act on.
         """
-        if not self.agent_id:
+        if not self.actor_id:
             return []
 
-        result = self._api_call("GET", f"/{self.agent_id}/profiles")
+        result = self._api_call("GET", f"/{self.actor_id}/profiles")
         if not result:
             return []
 
@@ -228,11 +229,11 @@ class WorkerBootIntegration:
         account_identity: str = "",
     ) -> Optional[str]:
         """Register a new profile in the ontology."""
-        if not self.agent_id:
+        if not self.actor_id:
             return None
 
         result = self._api_call("POST", "/profiles", {
-            "agent_id": self.agent_id,
+            "actor_id": self.actor_id,
             "profile_type": profile_type,
             "storage_backend": "google_drive",
             "storage_path": storage_path,
@@ -255,7 +256,7 @@ class WorkerBootIntegration:
         Query the ontology for runtime connections involving this worker.
         Returns the connection config for the caller to apply.
         """
-        if not self.agent_id:
+        if not self.actor_id:
             return None
 
         result = self._api_call("GET", "/connections")
@@ -266,8 +267,8 @@ class WorkerBootIntegration:
         # Find connections involving this worker
         worker_conns = [
             c for c in connections
-            if c.get("source_agent_id") == self.agent_id
-            or c.get("target_agent_id") == self.agent_id
+            if c.get("source_actor_id") == self.actor_id
+            or c.get("target_actor_id") == self.actor_id
         ]
 
         if not worker_conns:
@@ -285,18 +286,18 @@ class WorkerBootIntegration:
 
     def register_connection(
         self,
-        target_agent_id: str,
+        target_actor_id: str,
         exit_node_ip: str,
         tailscale_ip: str,
         routing_rule: str = "worker_via_client_ip",
     ) -> Optional[str]:
         """Register a runtime connection from this worker to the central server."""
-        if not self.agent_id:
+        if not self.actor_id:
             return None
 
         result = self._api_call("POST", "/connections", {
-            "source_agent_id": self.agent_id,
-            "target_agent_id": target_agent_id,
+            "source_actor_id": self.actor_id,
+            "target_actor_id": target_actor_id,
             "protocol": "tailnet_ws",
             "transport": "tailscale",
             "source_endpoint": tailscale_ip,
@@ -317,8 +318,8 @@ class WorkerBootIntegration:
         """Start a background thread that sends heartbeats to the ontology."""
         if self._keepalive_running:
             return
-        if not self.agent_id:
-            logger.warning("Cannot start keepalive: no agent_id")
+        if not self.actor_id:
+            logger.warning("Cannot start keepalive: no actor_id")
             return
 
         self._keepalive_running = True
@@ -327,7 +328,7 @@ class WorkerBootIntegration:
             while self._keepalive_running:
                 time.sleep(interval_seconds)
                 try:
-                    self._api_call("PATCH", f"/{self.agent_id}", {
+                    self._api_call("PATCH", f"/{self.actor_id}", {
                         "health_status": "healthy",
                         "runtime_args": {
                             "last_heartbeat": datetime.now(timezone.utc).isoformat(),
@@ -364,7 +365,7 @@ class WorkerBootIntegration:
           requires_human_approval=True and approval_status='pending'
         - If no human collaborator, it's auto-approved
         """
-        if not self.agent_id:
+        if not self.actor_id:
             return None
 
         # Build the config snapshot
@@ -373,7 +374,7 @@ class WorkerBootIntegration:
         version_hash = hashlib.sha256(snapshot_json.encode()).hexdigest()
 
         # Check if this agent has a human collaborator (via edges)
-        edges_result = self._api_call("GET", f"/{self.agent_id}/edges?direction=incoming")
+        edges_result = self._api_call("GET", f"/{self.actor_id}/edges?direction=incoming")
         has_human_collab = False
         if edges_result:
             for edge in edges_result.get("edges", []):
@@ -394,7 +395,7 @@ class WorkerBootIntegration:
 
         # Create the version via direct DB (since we may not have a version API POST)
         # For now, record as an operation with the version metadata
-        self._api_call("POST", f"/{self.agent_id}/operations", {
+        self._api_call("POST", f"/{self.actor_id}/operations", {
             "operation": "upgradation",
             "trigger": "config_change",
             "rationale": change_summary,
@@ -419,9 +420,9 @@ class WorkerBootIntegration:
 
     def record_connected(self):
         """Record a successful connection to the central server."""
-        if not self.agent_id:
+        if not self.actor_id:
             return
-        self._api_call("POST", f"/{self.agent_id}/operations", {
+        self._api_call("POST", f"/{self.actor_id}/operations", {
             "operation": "initiation",
             "to_state": "active",
             "trigger": "ws_connected",
@@ -431,12 +432,12 @@ class WorkerBootIntegration:
 
     def record_disconnected(self, reason: str = "unknown"):
         """Record a disconnection event."""
-        if not self.agent_id:
+        if not self.actor_id:
             return
-        self._api_call("PATCH", f"/{self.agent_id}", {
+        self._api_call("PATCH", f"/{self.actor_id}", {
             "health_status": "degraded",
         })
-        self._api_call("POST", f"/{self.agent_id}/operations", {
+        self._api_call("POST", f"/{self.actor_id}/operations", {
             "operation": "degradation",
             "to_state": "degraded",
             "trigger": "ws_disconnected",
@@ -448,14 +449,14 @@ class WorkerBootIntegration:
         """Record worker shutdown. Stops keepalive and marks agent as terminated."""
         self.stop_keepalive()
 
-        if not self.agent_id:
+        if not self.actor_id:
             return
 
-        self._api_call("PATCH", f"/{self.agent_id}", {
+        self._api_call("PATCH", f"/{self.actor_id}", {
             "state": "terminated",
             "health_status": "offline",
         })
-        self._api_call("POST", f"/{self.agent_id}/operations", {
+        self._api_call("POST", f"/{self.actor_id}/operations", {
             "operation": "termination",
             "to_state": "terminated",
             "trigger": "worker_shutdown",
@@ -466,9 +467,9 @@ class WorkerBootIntegration:
 
     def record_profile_backup(self, profile_type: str, success: bool, size_bytes: int = 0):
         """Record a profile backup event."""
-        if not self.agent_id:
+        if not self.actor_id:
             return
-        self._api_call("POST", f"/{self.agent_id}/operations", {
+        self._api_call("POST", f"/{self.actor_id}/operations", {
             "operation": "updation",
             "trigger": "periodic_backup",
             "rationale": f"Profile backup ({profile_type}): {'success' if success else 'failed'}",

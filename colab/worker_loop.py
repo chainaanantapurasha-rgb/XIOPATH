@@ -1,7 +1,7 @@
 """
 Colab Worker Loop — WebSocket Task Dispatch + Heartbeat
 =======================================================
-Connects to the central Antigravity server via WebSocket,
+Connects to the central XIOPATH server via WebSocket,
 receives tasks, executes them, and returns results.
 
 Upgraded from llm_worker/main.py with:
@@ -23,7 +23,7 @@ logger = logging.getLogger("ColabWorkerLoop")
 
 class ColabWorkerLoop:
     """
-    WebSocket worker loop that connects to the central Antigravity server
+    WebSocket worker loop that connects to the central XIOPATH server
     and processes inference + browser tasks.
 
     Task Types:
@@ -131,10 +131,14 @@ class ColabWorkerLoop:
             self._websocket = websocket
             logger.info("Connected! Registering as worker...")
 
+            import os
+            token = os.environ.get("WORKER_AUTH_TOKEN", "")
+
             # Register
             await websocket.send(json.dumps({
                 "type": "register_worker",
                 "worker_id": self.worker_id,
+                "token": token,
             }))
 
             if self.on_connected:

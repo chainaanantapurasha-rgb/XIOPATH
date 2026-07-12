@@ -150,9 +150,14 @@ class WorkflowOrchestrator:
                 execution.end_time = time.time()
                 return
             
-            # Execute the graph
+            # W.4: Pause checkpoint — blocks here if workflow is paused
+            pause_event = self._pause_events.get(exec_id)
+            if pause_event:
+                await pause_event.wait()  # Blocks if event is cleared (paused)
+            
+            # Execute the graph (pass pause_event for per-node checkpoints)
             success = await self.agent_loop._execute_workflow_graph(
-                graph, execution.execution_context
+                graph, execution.execution_context, pause_event=pause_event
             )
             
             execution.result = success

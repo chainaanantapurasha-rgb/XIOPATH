@@ -2,7 +2,7 @@
 Colab Virtual Worker Bot Package
 ================================
 Transforms a Google Colab instance into an autonomous stealth worker node
-that connects back to the central Antigravity server.
+that connects back to the central XIOPATH server.
 
 Modules:
     stealth_browser  — Undetected Chrome + 5-vector anti-bot stealth

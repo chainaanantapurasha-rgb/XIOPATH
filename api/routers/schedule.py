@@ -80,7 +80,7 @@ async def create_job(
     job_id = str(uuid.uuid4())[:12]
 
     try:
-        with db.SessionLocal() as session:
+        with db.safe_transaction() as session:
             session.execute(
                 text("""
                     INSERT INTO scheduled_jobs (id, user_id, name, url, intent, cron, enabled, created_at, run_count)
@@ -97,7 +97,6 @@ async def create_job(
                     "created": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 }
             )
-            session.commit()
 
         logger.info(f"Schedule: Job '{req.name}' created by {user.get('sub')}")
         return {"status": "success", "id": job_id, "message": f"Job '{req.name}' created successfully."}
@@ -115,7 +114,7 @@ async def toggle_job(
     """Toggle a scheduled job's enabled state."""
     db = request.app.state.db
     try:
-        with db.SessionLocal() as session:
+        with db.safe_transaction() as session:
             row = session.execute(
                 text("SELECT enabled FROM scheduled_jobs WHERE id = :jid AND user_id = :uid"),
                 {"jid": job_id, "uid": user.get("sub")}
@@ -129,7 +128,6 @@ async def toggle_job(
                 text("UPDATE scheduled_jobs SET enabled = :enabled WHERE id = :jid"),
                 {"enabled": new_state, "jid": job_id}
             )
-            session.commit()
 
         return {"status": "success", "enabled": new_state}
     except HTTPException:
@@ -147,12 +145,11 @@ async def delete_job(
     """Delete a scheduled job."""
     db = request.app.state.db
     try:
-        with db.SessionLocal() as session:
+        with db.safe_transaction() as session:
             result = session.execute(
                 text("DELETE FROM scheduled_jobs WHERE id = :jid AND user_id = :uid"),
                 {"jid": job_id, "uid": user.get("sub")}
             )
-            session.commit()
 
             if result.rowcount == 0:
                 raise HTTPException(status_code=404, detail="Job not found")

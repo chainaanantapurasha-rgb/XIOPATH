@@ -20,6 +20,10 @@ const WorkflowsPage   = lazy(() => import('./pages/client/WorkflowsPage'));
 const SchedulePage    = lazy(() => import('./pages/client/SchedulePage'));
 const MarketplacePage = lazy(() => import('./pages/client/MarketplacePage'));
 const AgentsPage      = lazy(() => import('./pages/client/AgentsPage'));
+const ActorsPage      = lazy(() => import('./pages/client/ActorsPage'));
+const OrgsPage        = lazy(() => import('./pages/client/OrganizationsPage'));
+const TypesPage       = lazy(() => import('./pages/client/TypesPage'));
+const KnowledgePage   = lazy(() => import('./pages/client/KnowledgePage'));
 const SettingsPage    = lazy(() => import('./pages/shared/SettingsPage'));
 const AdminDashboard  = lazy(() => import('./pages/admin/DashboardPage'));
 const WorkersPage     = lazy(() => import('./pages/admin/WorkersPage'));
@@ -191,6 +195,10 @@ export default function App() {
           <Route path="/workflows" element={<WorkflowsPage />} />
           <Route path="/marketplace" element={<MarketplacePage />} />
           <Route path="/agents" element={<AgentsPage />} />
+          <Route path="/actors" element={<ActorsPage />} />
+          <Route path="/types" element={<TypesPage />} />
+          <Route path="/knowledge" element={<KnowledgePage />} />
+          <Route path="/organizations" element={<OrgsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Route>
 

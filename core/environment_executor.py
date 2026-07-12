@@ -89,7 +89,7 @@ class EnvironmentExecutor:
     ) -> Dict:
         """
         Execute a marketplace environment:
-        1. Load environment from agent_environments table
+        1. Load bundle from bundles table
         2. Validate executor has required vault keys
         3. Extract workflow intent from manifest
         4. Execute via WorkflowOrchestrator (if available) or return prepared state

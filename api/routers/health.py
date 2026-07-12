@@ -51,9 +51,11 @@ async def deep_health_check(request: Request):
             expected_tables = {
                 "memory_nodes", "client_votes", "client_vote_counts", "users", "scheduled_jobs",
                 "marketplace_listings", "marketplace_reviews",
-                "agents", "agent_operations", "agent_edges", "tools",
-                "capability_grants", "events", "agent_audit_log",
-                "runtime_connections", "agent_profiles", "agent_environments", "agent_versions",
+                "actors", "operations", "actor_edges", "capabilities",
+                "capability_grants", "events", "type_registry", "auth_identities",
+                "connections", "actor_profiles", "bundles", "actor_versions",
+                "organizations", "org_memberships", "knowledge_nodes",
+                "workflows", "workflow_executions", "execution_policies",
             }
             existing = set()
             try:

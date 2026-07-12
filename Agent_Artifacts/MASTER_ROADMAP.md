@@ -1,8 +1,8 @@
 # XIOPATH — Master Roadmap
 
 > **Last Updated**: 2026-07-10
-> **Current Phase**: Workflow Architecture (Phase W)
-> **Final Goal**: Enterprise-grade, distributed, agent-based browser automation ecosystem with marketplace.
+> **Current Phase**: Phase S — Decentralized Mesh Architecture (Project Swarm)
+> **Final Goal**: A zero-cost, globally distributed, volunteer-compute mesh where every member donates free-tier cloud resources as infrastructure, orchestrated by a centralized Control Plane.
 
 ---
 
@@ -34,7 +34,7 @@
 - [x] **O.6**: Worker boot integration — 12 lifecycle hooks (self-register, profile restore, keepalive, versioning)
 - [x] **Schema total**: 16 tables, 27 indexes, 10 Python dataclass models, 55 tests passing
 
-### Phase S — Security & Observability Hardening
+### Phase S (Security) — Security & Observability Hardening
 - [x] **S.1**: Request size limit middleware (5MB cap)
 - [x] **S.2**: CSP + 6 security headers on every response, CORS tightened to explicit methods/headers
 - [x] **S.3**: Structured JSON logging via `structlog`, X-Request-ID correlation on every request
@@ -44,82 +44,100 @@
 
 ### Phase W — Workflow Architecture
 - [x] **W.1**: Execution-time cycle detection (`_visited` set + `_depth` counter, max 50)
-- [x] **W.2**: AI-first semantic intent search via ChromaDB vector similarity ("sign in" → "login" at 0.79)
+- [x] **W.2**: AI-first semantic intent search via ChromaDB vector similarity
 - [x] **W.3**: Two-tiered AI fallback chain (LLM heal → plugin → DLQ)
 - [x] **W.4**: Workflow orchestrator + 7 REST endpoints (start/pause/resume/cancel)
 - [x] **W.5**: Dynamic parallel execution via `asyncio.gather` for independent branches
 - [x] **W.6**: Master Workflow Agent (LLM goal decomposition → sub-workflow DAG → parallel execution)
-- [x] **Tests**: 95 passing (77 existing + 18 new), zero regressions
+- [x] **Tests**: 95 passing, zero regressions
 
 ### Phase M — Marketplace & Multi-Tenancy
-- [x] **M.1**: Bundle format (.xio-env) + environment CRUD (create/serialize/restore)
-- [x] **M.2**: Marketplace API (9 REST endpoints: publish/browse/search/install/review)
-- [x] **M.3**: Creator/user vault credential isolation (bundles carry key names, never secrets)
-- [x] **M.4**: Environment execution engine (validate prerequisites → restore → execute)
-- [x] **M.5**: Alembic migration + legacy init for marketplace_listings + marketplace_reviews
-- [x] **M.6**: Multi-tenancy middleware (TenantContext injection)
-- [x] **Tests**: 117 passing (95 existing + 22 new), zero regressions
-
-### Phase P — Production Readiness
-- [x] **P.1**: Multi-stage Dockerfile + docker-compose (named volumes, resource limits, tini init)
-- [x] **P.2**: Full Kubernetes manifests (Namespace, ConfigMap, Secret, PVC, Deployments, Service, Ingress)
-- [x] **P.3**: GitHub Actions CI/CD (lint → test → docker build → security scan)
-- [x] **P.4**: Async load testing script (P50/P95/P99, configurable concurrency)
-- [x] **.dockerignore**: Build context exclusions for minimal image size
+- [x] **M.1–M.6**: Bundle format, Marketplace API, vault isolation, execution engine, multi-tenancy
 - [x] **Tests**: 117 passing, zero regressions
 
----
+### Phase P — Production Readiness
+- [x] **P.1–P.4**: Docker, Kubernetes, GitHub Actions CI/CD, load testing
+- [x] **Tests**: 117 passing, zero regressions
 
 ### Phase F — Frontend Dashboard
-- [x] **F.1**: Vite + React scaffold, design tokens (Space Grotesk + Inter, deep space palette)
-- [x] **F.2**: Shell layout (collapsible sidebar, topbar, role-based routing)
-- [x] **F.3**: Marketplace UI (card grid, category filters, search, detail modal, reviews, install flow)
-- [x] **F.4**: Agents & Environments management (two-tab layout, agent cards, environment list)
-- [x] **F.5**: Workflow DAG visualization (xyflow/react-flow)
-- [x] **F.6**: Auth flow (JWT login/signup, protected routes, command palette)
-- [x] **Build**: All 19 pages code-split, production build in 110ms
-
----
+- [x] **F.1–F.6**: Vite + React 19, 19 pages, auth flow, DAG visualization
+- [x] **Build**: Production build in 110ms
 
 ### Phase E — Extension & Plugin Ecosystem
-- [x] **E.1**: Plugin Registry (manifest-based discovery, lifecycle: discover→load→enable→disable→unload)
-- [x] **E.1**: Plugin REST API (list, detail, enable/disable, reload, discover)
-- [x] **E.2**: Custom Action Builder (12 step types, composable recipes, validation)
-- [x] **E.2**: Action Builder API (CRUD, templates: Login Flow, Page Scraper, Form Filler)
-- [x] **E.3**: Chrome extension v2 (contextMenus, keyboard shortcuts, context menus handler)
-- [x] **E.4**: Plugin marketplace integration (registry auto-discovers from plugins/ dir)
-- [x] **Tests**: 28 new tests passing (plugin lifecycle, execution, action validation, builder CRUD)
+- [x] **E.1–E.4**: Plugin Registry, Action Builder, Chrome Extension, marketplace integration
+- [x] **Tests**: 28 new tests passing
+
+### Phase DB — Database Migration Fixes
+- [x] Auto-apply Alembic migrations on FastAPI startup (idempotent)
+- [x] Sync push/pull API endpoints (`/api/v1/sync/push`, `/api/v1/sync/pull`)
+- [x] Schema verification in deep health check (18 expected tables)
+- [x] K8s init container for Alembic + health probe path fixes
+- [x] **Tests**: 149 passing (0 failures)
 
 ---
 
 ## Current Focus 🎯
 
-### Phase X — Advanced Intelligence
-Multi-model LLM routing, self-training feedback loops, and autonomous goal decomposition.
+### Phase S (Swarm) — Decentralized Mesh Architecture (Project Swarm)
+
+**Objective**: Transform XIOPATH from a single-server system to a **volunteer compute mesh** where every member donates their free-tier cloud resources (Cloudflare, Colab, Kaggle, personal machines) as globally distributed infrastructure.
 
 **Sub-phases**:
-1. **X.1** — Multi-model LLM router
-2. **X.2** — Self-training feedback loops
-3. **X.3** — Autonomous goal decomposition
+
+1. **S.1** — Control Plane Setup (Admin's CF Account)
+   - CF Workers: Orchestrator API + Auth Server
+   - D1: Global registry + task queue + trust DB
+   - Durable Objects: WebSocket Hub with Hibernation
+   - R2: Shared asset store
+   - Pages: Dashboard deployment
+   - Vectorize: Semantic intent index
+
+2. **S.2** — Universal Node Agent
+   - Single deployable Worker for all member CF accounts
+   - Auto-capability detection (what bindings are available)
+   - JWT handshake + heartbeat protocol
+   - Task execution engine
+
+3. **S.3** — Colab/Kaggle Worker Integration
+   - Adapt `colab_worker.py` to connect to CF Durable Objects
+   - Self-register as `compute.gpu_node` in ontology
+   - Profile backup to mesh R2
+
+4. **S.4** — Storage Federation
+   - `data_locations` registry in Control Plane D1
+   - R2-to-R2 cross-account replication
+   - Data locality-aware task routing
+
+5. **S.5** — Trust & Reputation System
+   - Trust scores (uptime, success, longevity, contribution, endorsement)
+   - 5 trust tiers: Newcomer → Contributor → Trusted → Core → Admin
+   - Wire to capability grants + circuit breakers
+
+6. **S.6** — Member Onboarding (`npx xiopath-join`)
+   - One-command mesh join: deploy node + register + start receiving tasks
 
 ---
 
 ## Near Future 🔮
 
-### Phase O — Observability & Monitoring
-- Distributed tracing (OpenTelemetry)
-- Metrics dashboards (Grafana/Prometheus)
-- Alerting system
+### Phase X — Advanced Intelligence
+- Multi-model LLM routing
+- Self-training feedback loops
+- Autonomous goal decomposition
+
+### Phase C — CRDT Memory Merge
+- Conflict-free replicated data types for distributed memory
+- Gossip protocol between edge nodes
+- Eventual consistency guarantees
 
 ---
 
 ## Final Goal 🏁
 
-A self-orchestrating, distributed browser automation ecosystem where:
-- **Everything is an agent** (humans, AIs, runtimes, tools, workflows)
-- Agents have **full lifecycle tracking** from proposition through demolition
-- Runtimes communicate via **Tailscale P2P** with dynamic exit node routing
-- Sessions are **persistent and portable** via encrypted Google Drive profiles
-- Human agents can optionally **version-control** their collaborated agents via CI/CD
-- A **marketplace** allows creators to publish and users to execute portable workflow environments
-- The system is **enterprise-grade**: auditable, resilient, observable, secure
+A **self-orchestrating, globally distributed, zero-cost** browser automation ecosystem where:
+- **Everything is an agent** (humans, AIs, runtimes, tools, workflows, infrastructure)
+- **Every member IS infrastructure** — donating free-tier cloud resources to the mesh
+- The system **scales by invitation** — more members = exponentially more compute/storage
+- A centralized **Control Plane** maintains trust, routing, and data sovereignty
+- The entire platform runs on **$0/month** using pooled free-tier resources
+- 50 members = 5M requests/day, 250GB storage, 600 GPU-hours/day — all free

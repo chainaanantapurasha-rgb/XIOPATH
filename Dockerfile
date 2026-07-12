@@ -50,32 +50,33 @@ COPY alembic.ini .
 COPY main.py .
 COPY requirements.txt .
 
+# Copy initialization script
+COPY start.sh .
+
 # Ensure data directory exists
 RUN mkdir -p /app/data /app/data/vector_db /app/data/exports /app/data/dlq
 
 # Create non-root user
 RUN useradd --create-home --shell /bin/bash --uid 1001 appuser \
-    && chown -R appuser:appuser /app/data
+    && chown -R appuser:appuser /app/data && chown appuser:appuser start.sh
 
 # Labels
-LABEL maintainer="XIOPATH Team" \
-      version="2.0.0" \
-      description="XIOPATH — Autonomous Browser Intelligence Platform"
+LABEL org.opencontainers.image.source="https://github.com/XIOPATH/core"
+LABEL org.opencontainers.image.description="XIOPATH Control Plane (v5.0)"
+
+EXPOSE 8000
+USER appuser
+
+# Use tini and our startup script
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["./start.sh"]
 
 
 # ── Target: API Server ───────────────────────────────────────────────
 FROM base AS api
 
-EXPOSE 8000
-
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 --start-period=15s \
     CMD curl -f http://localhost:8000/api/v1/health/live || exit 1
-
-USER appuser
-
-# Use tini as init to handle signals properly (PID 1 problem)
-ENTRYPOINT ["tini", "--"]
-CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--log-level", "info"]
 
 
 # ── Target: LLM Worker ──────────────────────────────────────────────

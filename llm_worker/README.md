@@ -1,6 +1,6 @@
-# Antigravity Headless CLI Worker Node
+# XIOPATH Headless CLI Worker Node
 
-This node grabs Zero-Shot DOM Inference requests from the central Antigravity server and processes them locally by spinning up a headless instance of the `agy` CLI!
+This node grabs Zero-Shot DOM Inference requests from the central XIOPATH server and processes them locally by spinning up a headless instance of the `agy` CLI!
 
 ## Prerequisites
 1. Python 3.9+

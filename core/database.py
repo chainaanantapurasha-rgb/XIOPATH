@@ -7,6 +7,7 @@ from typing import Dict, Any, List, Optional
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
+from contextlib import contextmanager
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,27 @@ class DatabaseManager:
         self.engine = create_engine(db_url, **engine_kwargs)
         self.SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=self.engine)
         self._init_db()
+
+
+
+    @contextmanager
+    def safe_transaction(self):
+        """Context manager with automatic rollback on failure.
+        
+        Usage:
+            with db.safe_transaction() as session:
+                session.execute(text("INSERT ..."), params)
+                # commit is automatic on success
+        """
+        session = self.SessionLocal()
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
 
     def _init_db(self):
         # If the DB is Alembic-managed (has alembic_version table), skip legacy
@@ -108,6 +130,7 @@ class DatabaseManager:
             '''))
             
             # Phase 15: Auth & RBAC
+            # NOTE: Will be renamed to auth_identities in Phase 3 (v5.0)
             session.execute(text('''
                 CREATE TABLE IF NOT EXISTS users (
                     id TEXT PRIMARY KEY,

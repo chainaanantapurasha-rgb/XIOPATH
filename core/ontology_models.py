@@ -1,11 +1,12 @@
 """
-XIOPATH — Ontology Models
-===========================
-Python dataclasses for the Universal Agent Ontology schema.
+XIOPATH — Ontology Models (v5.0)
+==================================
+Python dataclasses for the Universal Actor Ontology schema.
 These provide type-safe interfaces over the raw SQLAlchemy text queries
 in DatabaseManager, enabling IDE support and validation.
 
 Design principles:
+  - Three Primitives: Identity (actors), Knowledge (memory), Action (capabilities)
   - Dataclasses over ORMs — keep it lightweight, serialization-friendly
   - JSON fields stored as dicts in Python, serialized to TEXT in SQLite
   - UUIDv7 IDs generated via uuid7() for time-sortable uniqueness
@@ -23,16 +24,24 @@ from typing import Optional, List, Dict, Any
 # ─── UUIDv7 Generator ────────────────────────────────────────────────────────
 def uuid7() -> str:
     """Generate a UUIDv7 (time-ordered) as a string.
-    Uses millisecond timestamp in the high bits for sortability.
+    RFC 9562 compliant: 48-bit timestamp + 4-bit version + 12-bit rand_a
+    + 2-bit variant + 62-bit rand_b.
     """
+    import os
     timestamp_ms = int(time.time() * 1000)
-    # UUIDv7: timestamp_ms (48 bits) + version (4 bits) + random (12 bits) + variant (2 bits) + random (62 bits)
-    rand_bytes = uuid.uuid4().bytes
+    rand_bytes = os.urandom(10)  # 80 bits of randomness
+
+    # High 48 bits: millisecond timestamp
     uuid_int = (timestamp_ms & 0xFFFFFFFFFFFF) << 80
-    uuid_int |= 0x7000 << 64           # Version 7
-    uuid_int |= (rand_bytes[8] & 0x3F | 0x80) << 56  # Variant 10xx
-    uuid_int |= int.from_bytes(rand_bytes[9:16], 'big')
-    uuid_int |= (rand_bytes[6] & 0x0F) << 64
+    # Next 4 bits: version 7
+    uuid_int |= 0x7 << 76
+    # Next 12 bits: rand_a (from first 2 random bytes, masked to 12 bits)
+    uuid_int |= (int.from_bytes(rand_bytes[0:2], 'big') & 0x0FFF) << 64
+    # Next 2 bits: variant 10
+    uuid_int |= 0b10 << 62
+    # Remaining 62 bits: rand_b (from remaining 8 random bytes, masked to 62 bits)
+    uuid_int |= int.from_bytes(rand_bytes[2:10], 'big') & 0x3FFFFFFFFFFFFFFF
+
     return str(uuid.UUID(int=uuid_int))
 
 
@@ -42,32 +51,43 @@ def utcnow() -> datetime:
 
 
 # ─── Lifecycle Constants ─────────────────────────────────────────────────────
+# NOTE: These serve as FALLBACK defaults. In v5.0, the type_registry table
+# is the authoritative source. These constants remain for backward compatibility
+# and are used when the type_registry is not yet initialized.
 
 LIFECYCLE_STATES = {
     # Pre-birth
-    "proposed", "designed", "implementing", "experimenting", "validated",
+    "proposed", "designing", "implementing", "validating",
     # Birth
     "initializing",
     # Operational
-    "active", "updating", "upgrading", "scaling", "suspended", "migrating",
+    "active", "updating", "suspended", "migrating",
     # End-of-life
-    "terminating", "terminated", "demolished", "archived",
+    "terminating", "terminated", "archived",
 }
 
 LIFECYCLE_PHASES = {"pre_birth", "birth", "operational", "end_of_life"}
 
-AGENT_TYPES = {"human", "ai", "compute", "tool", "workflow", "ecosystem"}
+ACTOR_TYPES = {"human", "ai", "compute"}
+
+# ─── Actor Subtypes (per actor_type) ─────────────────────────────────────────
+# Official built-in subtypes. Creators extend via type_registry API.
+ACTOR_SUBTYPES = {
+    "human":     {"admin", "member", "creator"},
+    "ai":        {"llm_engine", "embedding_engine"},
+    "compute":   {"api_server", "worker_node"},
+}
 
 OPERATION_TYPES = {
-    "proposition", "design", "implementation", "experimentation",
-    "validation", "initiation", "updation", "upgradation",
-    "scaling", "suspension", "migration", "termination",
-    "demolition", "archival", "rollback",
+    "proposition", "design", "implementation",
+    "validation", "initiation", "updation",
+    "suspension", "migration", "termination",
+    "archival", "rollback",
 }
 
 EDGE_TYPES = {
     "manages", "delegates_to", "collaborates_with",
-    "provides_tool", "keeps_alive", "maintains_repo",
+    "provides", "owns",
 }
 
 EVENT_TYPES = {
@@ -76,6 +96,10 @@ EVENT_TYPES = {
 }
 
 SEVERITY_LEVELS = {"debug", "info", "warn", "error", "critical"}
+
+# Backward-compatible aliases (will be removed in v6.0)
+AGENT_TYPES = ACTOR_TYPES
+AGENT_SUBTYPES = ACTOR_SUBTYPES
 
 
 # ─── Helper: JSON serialization ─────────────────────────────────────────────
@@ -102,42 +126,44 @@ def _from_json(val: Optional[str]) -> Any:
 # ═════════════════════════════════════════════════════════════════════════════
 
 @dataclass
-class Agent:
-    """Universal entity: human, AI, runtime, tool, workflow, or ecosystem."""
+class Actor:
+    """Universal autonomous entity: human, AI, or compute."""
     id: str = field(default_factory=uuid7)
-    agent_type: str = "ai"              # human | ai | compute | tool | workflow | ecosystem
-    agent_subtype: Optional[str] = None # super_admin | llm_worker | colab_runtime | ...
-    role: Optional[str] = None          # master_orchestrator | worker | keepalive_sentinel
+    actor_type: str = "ai"              # human | ai | compute (extensible via type_registry)
+    actor_subtype: Optional[str] = None # admin | llm_engine | worker_node | ...
+    role: Optional[str] = None          # orchestrator | worker | gateway
     alias: Optional[str] = None         # Human-readable: "Colab Worker Alpha"
-    parent_id: Optional[str] = None     # → agents.id
+    parent_id: Optional[str] = None     # → actors.id
 
     state: str = "proposed"             # Current lifecycle state
     lifecycle_phase: str = "pre_birth"  # Coarse phase
 
     config: Optional[Dict] = None       # Immutable init args
-    runtime_args: Optional[Dict] = None # Mutable live state
+    runtime_state: Optional[Dict] = None  # Mutable live state
 
+    trust_tier: str = "newcomer"        # newcomer | contributor | trusted | core | admin
     last_heartbeat: Optional[datetime] = None
     health_status: str = "unknown"      # healthy | degraded | offline | unknown
 
     created_at: datetime = field(default_factory=utcnow)
     updated_at: Optional[datetime] = None
-    created_by: Optional[str] = None    # → agents.id
+    created_by: Optional[str] = None    # → actors.id
     metadata: Optional[Dict] = None
 
     def to_db_row(self) -> Dict[str, Any]:
         """Convert to a dict suitable for SQL INSERT."""
         return {
             "id": self.id,
-            "agent_type": self.agent_type,
-            "agent_subtype": self.agent_subtype,
+            "actor_type": self.actor_type,
+            "actor_subtype": self.actor_subtype,
             "role": self.role,
             "alias": self.alias,
             "parent_id": self.parent_id,
             "state": self.state,
             "lifecycle_phase": self.lifecycle_phase,
             "config": _to_json(self.config),
-            "runtime_args": _to_json(self.runtime_args),
+            "runtime_state": _to_json(self.runtime_state),
+            "trust_tier": self.trust_tier,
             "last_heartbeat": self.last_heartbeat,
             "health_status": self.health_status,
             "created_at": self.created_at,
@@ -146,21 +172,24 @@ class Agent:
             "metadata": _to_json(self.metadata),
         }
 
+# Backward-compatible alias
+Agent = Actor
+
 
 @dataclass
-class AgentOperation:
+class Operation:
     """Lifecycle operation record with collaborative tracking."""
     id: str = field(default_factory=uuid7)
-    agent_id: str = ""
+    actor_id: str = ""
     operation: str = ""                 # proposition | design | implementation | ...
     from_state: Optional[str] = None
     to_state: Optional[str] = None
     trigger: Optional[str] = None       # user_command | schedule | auto | error | system
 
-    initiated_by: str = ""              # → agents.id
-    collaborators: Optional[List[Dict]] = None  # [{agent_id, role_in_operation}]
+    initiated_by: str = ""              # → actors.id
+    collaborators: Optional[List[Dict]] = None  # [{actor_id, role_in_operation}]
 
-    scope: Optional[str] = None         # agent | component | ecosystem
+    scope: Optional[str] = None         # actor | component | organization
     depth_level: int = 0
     parent_operation_id: Optional[str] = None
 
@@ -175,7 +204,7 @@ class AgentOperation:
 
     def to_db_row(self) -> Dict[str, Any]:
         return {
-            "id": self.id, "agent_id": self.agent_id,
+            "id": self.id, "actor_id": self.actor_id,
             "operation": self.operation,
             "from_state": self.from_state, "to_state": self.to_state,
             "trigger": self.trigger, "initiated_by": self.initiated_by,
@@ -189,10 +218,13 @@ class AgentOperation:
             "duration_ms": self.duration_ms,
         }
 
+# Backward-compatible alias
+AgentOperation = Operation
+
 
 @dataclass
-class AgentEdge:
-    """Typed directed relationship between two agents."""
+class ActorEdge:
+    """Typed directed relationship between two actors."""
     id: str = field(default_factory=uuid7)
     source_id: str = ""
     target_id: str = ""
@@ -215,13 +247,16 @@ class AgentEdge:
             "metadata": _to_json(self.metadata),
         }
 
+# Backward-compatible alias
+AgentEdge = ActorEdge
+
 
 @dataclass
-class Tool:
-    """Registered tool/capability in the ecosystem."""
+class Capability:
+    """Registered capability (tool/ability) in the platform."""
     id: str = field(default_factory=uuid7)
     name: str = ""
-    tool_type: str = ""                 # browser | api | plugin | llm | system
+    capability_type: str = ""           # browser | api | plugin | llm | system (extensible via type_registry)
     version: Optional[str] = None
     description: Optional[str] = None
     input_schema: Optional[Dict] = None
@@ -237,7 +272,7 @@ class Tool:
 
     def to_db_row(self) -> Dict[str, Any]:
         return {
-            "id": self.id, "name": self.name, "tool_type": self.tool_type,
+            "id": self.id, "name": self.name, "capability_type": self.capability_type,
             "version": self.version, "description": self.description,
             "input_schema": _to_json(self.input_schema),
             "output_schema": _to_json(self.output_schema),
@@ -249,13 +284,16 @@ class Tool:
             "updated_at": self.updated_at, "metadata": _to_json(self.metadata),
         }
 
+# Backward-compatible alias
+Tool = Capability
+
 
 @dataclass
 class CapabilityGrant:
-    """Permission granting an agent access to a tool."""
+    """Permission granting an actor access to a capability."""
     id: str = field(default_factory=uuid7)
-    agent_id: str = ""
-    tool_id: str = ""
+    actor_id: str = ""
+    capability_id: str = ""
     granted_by: str = ""
     scope: str = "full"                 # full | read_only | execute_only | limited
     constraints: Optional[Dict] = None
@@ -268,8 +306,8 @@ class CapabilityGrant:
 
     def to_db_row(self) -> Dict[str, Any]:
         return {
-            "id": self.id, "agent_id": self.agent_id,
-            "tool_id": self.tool_id, "granted_by": self.granted_by,
+            "id": self.id, "actor_id": self.actor_id,
+            "capability_id": self.capability_id, "granted_by": self.granted_by,
             "scope": self.scope, "constraints": _to_json(self.constraints),
             "expires_at": self.expires_at, "state": self.state,
             "created_at": self.created_at, "revoked_at": self.revoked_at,
@@ -281,7 +319,7 @@ class CapabilityGrant:
 class Event:
     """Append-only telemetry/audit event."""
     id: str = field(default_factory=uuid7)
-    agent_id: str = ""
+    actor_id: str = ""
     event_type: str = ""                # action_executed | error | state_change | ...
     severity: str = "info"
     summary: Optional[str] = None
@@ -295,7 +333,7 @@ class Event:
 
     def to_db_row(self) -> Dict[str, Any]:
         return {
-            "id": self.id, "agent_id": self.agent_id,
+            "id": self.id, "actor_id": self.actor_id,
             "event_type": self.event_type, "severity": self.severity,
             "summary": self.summary, "payload": _to_json(self.payload),
             "correlation_id": self.correlation_id,
@@ -306,22 +344,22 @@ class Event:
 
 
 # ═════════════════════════════════════════════════════════════════════════════
-# EXTENSION MODELS (Phase O.4)
+# IDENTITY EXTENSION MODELS
 # ═════════════════════════════════════════════════════════════════════════════
 
 @dataclass
-class RuntimeConnection:
-    """Inter-agent network connection (Tailscale tunnel, exit node routing)."""
+class Connection:
+    """Inter-actor network connection (Tailscale tunnel, exit node routing)."""
     id: str = field(default_factory=uuid7)
-    source_agent_id: str = ""
-    target_agent_id: str = ""
+    source_actor_id: str = ""
+    target_actor_id: str = ""
     protocol: str = ""                    # tailnet_http | tailnet_ws | tailnet_socks5 | direct_http
     transport: str = ""                   # tailscale | wireguard | direct | tor
     source_endpoint: Optional[str] = None
     target_endpoint: Optional[str] = None
     current_exit_node_ip: Optional[str] = None
     default_exit_node_ip: Optional[str] = None
-    exit_node_agent_id: Optional[str] = None
+    exit_node_actor_id: Optional[str] = None
     proxy_config: Optional[Dict] = None
     routing_rule: Optional[str] = None    # host_via_admin_ip | worker_via_client_ip | dynamic | direct
     pinned_services: Optional[List[Dict]] = None
@@ -337,14 +375,14 @@ class RuntimeConnection:
 
     def to_db_row(self) -> Dict[str, Any]:
         return {
-            "id": self.id, "source_agent_id": self.source_agent_id,
-            "target_agent_id": self.target_agent_id,
+            "id": self.id, "source_actor_id": self.source_actor_id,
+            "target_actor_id": self.target_actor_id,
             "protocol": self.protocol, "transport": self.transport,
             "source_endpoint": self.source_endpoint,
             "target_endpoint": self.target_endpoint,
             "current_exit_node_ip": self.current_exit_node_ip,
             "default_exit_node_ip": self.default_exit_node_ip,
-            "exit_node_agent_id": self.exit_node_agent_id,
+            "exit_node_actor_id": self.exit_node_actor_id,
             "proxy_config": _to_json(self.proxy_config),
             "routing_rule": self.routing_rule,
             "pinned_services": _to_json(self.pinned_services),
@@ -357,12 +395,15 @@ class RuntimeConnection:
             "created_at": self.created_at, "metadata": _to_json(self.metadata),
         }
 
+# Backward-compatible alias
+RuntimeConnection = Connection
+
 
 @dataclass
-class AgentProfile:
+class ActorProfile:
     """Persistent browser/service profile with encrypted storage."""
     id: str = field(default_factory=uuid7)
-    agent_id: str = ""
+    actor_id: str = ""
     profile_type: str = ""               # browser_chrome | tailscale | cli_tool | ai_context
     account_identity: Optional[str] = None
     storage_backend: str = "google_drive"
@@ -383,7 +424,7 @@ class AgentProfile:
 
     def to_db_row(self) -> Dict[str, Any]:
         return {
-            "id": self.id, "agent_id": self.agent_id,
+            "id": self.id, "actor_id": self.actor_id,
             "profile_type": self.profile_type,
             "account_identity": self.account_identity,
             "storage_backend": self.storage_backend,
@@ -400,14 +441,17 @@ class AgentProfile:
             "metadata": _to_json(self.metadata),
         }
 
+# Backward-compatible alias
+AgentProfile = ActorProfile
+
 
 @dataclass
-class AgentEnvironment:
-    """Portable runtime bundle (tools + AI context + services + workflow)."""
+class Bundle:
+    """Portable runtime bundle (capabilities + AI context + services + workflow)."""
     id: str = field(default_factory=uuid7)
-    agent_id: str = ""
+    creator_id: str = ""
     environment_type: str = ""            # runtime_sandbox | workflow_bundle | tool_kit
-    manifest: Optional[Dict] = None       # {services, tools, ai_context, workflow_vars}
+    manifest: Optional[Dict] = None       # {services, capabilities, ai_context, workflow_vars}
     storage_backend: str = "google_drive"
     storage_path: str = ""
     bundle_checksum: Optional[str] = None
@@ -422,7 +466,7 @@ class AgentEnvironment:
 
     def to_db_row(self) -> Dict[str, Any]:
         return {
-            "id": self.id, "agent_id": self.agent_id,
+            "id": self.id, "creator_id": self.creator_id,
             "environment_type": self.environment_type,
             "manifest": _to_json(self.manifest),
             "storage_backend": self.storage_backend,
@@ -436,24 +480,27 @@ class AgentEnvironment:
             "version": self.version, "state": self.state,
         }
 
+# Backward-compatible alias
+AgentEnvironment = Bundle
+
 
 @dataclass
-class AgentVersion:
+class ActorVersion:
     """Git-like version snapshot with human-gated approval model."""
     id: str = field(default_factory=uuid7)
-    agent_id: str = ""
+    actor_id: str = ""
     version_tag: str = ""                 # Semver: "1.0.0"
     version_hash: str = ""               # SHA-256 of serialized state
     parent_version_id: Optional[str] = None
     branch: str = "main"
     config_snapshot: Optional[Dict] = None
-    runtime_args_snapshot: Optional[Dict] = None
-    tool_grants_snapshot: Optional[List[str]] = None
-    environment_id: Optional[str] = None
+    runtime_state_snapshot: Optional[Dict] = None
+    capability_grants_snapshot: Optional[List[str]] = None
+    bundle_id: Optional[str] = None
     change_type: str = "patch"            # patch | minor | major | rollback | fork
     change_summary: Optional[str] = None
     diff_from_parent: Optional[Dict] = None
-    authored_by: str = ""                 # → agents.id
+    authored_by: str = ""                 # → actors.id
     reviewed_by: Optional[str] = None
     operation_id: Optional[str] = None
     requires_human_approval: bool = False
@@ -471,13 +518,13 @@ class AgentVersion:
 
     def to_db_row(self) -> Dict[str, Any]:
         return {
-            "id": self.id, "agent_id": self.agent_id,
+            "id": self.id, "actor_id": self.actor_id,
             "version_tag": self.version_tag, "version_hash": self.version_hash,
             "parent_version_id": self.parent_version_id, "branch": self.branch,
             "config_snapshot": _to_json(self.config_snapshot),
-            "runtime_args_snapshot": _to_json(self.runtime_args_snapshot),
-            "tool_grants_snapshot": _to_json(self.tool_grants_snapshot),
-            "environment_id": self.environment_id,
+            "runtime_state_snapshot": _to_json(self.runtime_state_snapshot),
+            "capability_grants_snapshot": _to_json(self.capability_grants_snapshot),
+            "bundle_id": self.bundle_id,
             "change_type": self.change_type,
             "change_summary": self.change_summary,
             "diff_from_parent": _to_json(self.diff_from_parent),
@@ -494,3 +541,6 @@ class AgentVersion:
             "state": self.state, "is_current": self.is_current,
             "created_at": self.created_at,
         }
+
+# Backward-compatible alias
+AgentVersion = ActorVersion

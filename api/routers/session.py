@@ -106,12 +106,11 @@ async def cancel_session(
     """Cancel a running session."""
     db = request.app.state.db
     try:
-        with db.SessionLocal() as session:
+        with db.safe_transaction() as session:
             result = session.execute(
                 text("UPDATE sessions SET status = 'cancelled' WHERE id = :sid AND user_id = :uid AND status = 'running'"),
                 {"sid": session_id, "uid": user.get("sub")}
             )
-            session.commit()
 
             if result.rowcount == 0:
                 raise HTTPException(status_code=404, detail="No running session found with that ID")

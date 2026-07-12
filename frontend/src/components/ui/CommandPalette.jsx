@@ -6,6 +6,7 @@
  */
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import ModalPortal from '../ModalPortal';
 import {
   Search, LayoutDashboard, Play, History, KeyRound, Calendar,
   Network, AlertOctagon, ShieldCheck, BarChart3, FileText,
@@ -92,39 +93,43 @@ export default function CommandPalette({ isOpen, onClose }) {
   if (!isOpen) return null;
 
   return (
-    <>
-      {/* Backdrop */}
-      <div
-        onClick={onClose}
-        style={{
-          position: 'fixed',
-          inset: 0,
-          background: 'rgba(0, 0, 0, 0.6)',
-          backdropFilter: 'blur(4px)',
-          zIndex: 'var(--xp-z-overlay)',
-        }}
-        className="xp-animate-fade-in"
-      />
+    <ModalPortal>
+      <div style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 9999,
+        display: 'flex',
+        alignItems: 'flex-start',
+        justifyContent: 'center',
+        paddingTop: '15vh'
+      }}>
+        {/* Backdrop */}
+        <div
+          onClick={onClose}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: 'rgba(0, 0, 0, 0.6)',
+            backdropFilter: 'blur(4px)',
+          }}
+          className="xp-animate-fade-in"
+        />
 
-      {/* Palette */}
-      <div
-        style={{
-          position: 'fixed',
-          top: '20%',
-          left: '50%',
-          transform: 'translateX(-50%)',
-          width: '100%',
-          maxWidth: '560px',
-          background: 'var(--xp-bg-elevated)',
-          border: '1px solid var(--xp-border-default)',
-          borderRadius: 'var(--xp-radius-xl)',
-          boxShadow: 'var(--xp-shadow-xl)',
-          zIndex: 'var(--xp-z-overlay)',
-          overflow: 'hidden',
-        }}
-        className="xp-animate-scale-in"
-        onKeyDown={handleKeyDown}
-      >
+        {/* Palette */}
+        <div
+          style={{
+            position: 'relative',
+            width: '100%',
+            maxWidth: '560px',
+            background: 'var(--xp-bg-elevated)',
+            border: '1px solid var(--xp-border-default)',
+            borderRadius: 'var(--xp-radius-xl)',
+            boxShadow: 'var(--xp-shadow-xl)',
+            overflow: 'hidden',
+          }}
+          className="xp-animate-scale-in"
+          onKeyDown={handleKeyDown}
+        >
         {/* Search input */}
         <div style={{
           display: 'flex',
@@ -227,6 +232,7 @@ export default function CommandPalette({ isOpen, onClose }) {
           <span><span className="xp-kbd">Esc</span> Close</span>
         </div>
       </div>
-    </>
+      </div>
+    </ModalPortal>
   );
 }

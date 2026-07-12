@@ -117,3 +117,15 @@ class SecretManager:
         """Returns a list of all secret keys without revealing their values."""
         secrets = self._read_decrypted()
         return list(secrets.keys())
+
+    def delete_secret(self, key: str):
+        """Deletes a secret from the encrypted keystore."""
+        try:
+            secrets = self._read_decrypted()
+            if key in secrets:
+                del secrets[key]
+                self._write_encrypted(json.dumps(secrets, indent=4))
+                logger.info(f"Secret '{key}' deleted successfully.")
+        except Exception as e:
+            logger.error(f"Error deleting secret '{key}': {e}")
+            raise

@@ -1,344 +1,313 @@
 /**
- * XIOPATH — Execute Agent Page
+ * XIOPATH — Execute Page (v5.0)
  * ==============================
- * Dispatch workflows with live task tracking, workflow search,
- * and step-by-step execution progress.
+ * High-tech execution console.
+ * Dispatch workflows via the v5 execution engine and stream
+ * real-time logs via WebSockets.
  */
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  Play, Search, Loader2, X, Activity, CheckCircle, XCircle,
-  Clock, Globe, Zap, RotateCcw, StopCircle, ChevronDown,
-  ArrowRight, Terminal
+  Play, StopCircle, Terminal, Activity, CheckCircle, XCircle,
+  Clock, Zap, Loader2, Network, Cpu, Database
 } from 'lucide-react';
-import api from '../../lib/api';
-
-const STATUS_CONFIG = {
-  idle:      { icon: Clock,       color: 'var(--xp-text-muted)', label: 'Ready' },
-  queued:    { icon: Clock,       color: 'var(--xp-warning)',     label: 'Queued' },
-  running:   { icon: Activity,    color: 'var(--xp-cyan)',        label: 'Running' },
-  completed: { icon: CheckCircle, color: 'var(--xp-success)',     label: 'Completed' },
-  failed:    { icon: XCircle,     color: 'var(--xp-danger)',      label: 'Failed' },
-};
+import { workflowsAPI } from '../../lib/api-v2';
+import useAuthStore from '../../stores/authStore';
 
 export default function ExecutePage() {
-  // ─── Form State ────────────────────────────────
-  const [sessionId, setSessionId] = useState(`xp_${Date.now().toString(36)}`);
-  const [url, setUrl] = useState('');
-  const [intent, setIntent] = useState('');
-  const [loading, setLoading] = useState(false);
-
-  // ─── Search State ──────────────────────────────
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchResults, setSearchResults] = useState([]);
-  const [isSearching, setIsSearching] = useState(false);
-  const [showResults, setShowResults] = useState(false);
-  const searchRef = useRef(null);
-
+  const { token, user } = useAuthStore();
+  
+  // ─── Data State ────────────────────────────────
+  const [workflows, setWorkflows] = useState([]);
+  const [selectedWorkflow, setSelectedWorkflow] = useState('');
+  const [inputData, setInputData] = useState('{\n  "target": "example.com"\n}');
+  
   // ─── Execution State ──────────────────────────
-  const [execStatus, setExecStatus] = useState('idle');
-  const [execLog, setExecLog] = useState([]);
-  const [statusData, setStatusData] = useState(null);
-  const pollRef = useRef(null);
+  const [execStatus, setExecStatus] = useState('idle'); // idle, running, completed, failed
+  const [activeExecId, setActiveExecId] = useState(null);
+  const [logs, setLogs] = useState([
+    { time: new Date(), msg: 'SYSTEM V5.0 READY', type: 'system' },
+    { time: new Date(), msg: 'Awaiting execution dispatch...', type: 'info' }
+  ]);
+  
+  const terminalEndRef = useRef(null);
+  const wsRef = useRef(null);
 
-  // Close search on outside click
+  // Auto-scroll terminal
   useEffect(() => {
-    const handler = (e) => {
-      if (searchRef.current && !searchRef.current.contains(e.target)) {
-        setShowResults(false);
+    if (terminalEndRef.current) {
+      terminalEndRef.current.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [logs]);
+
+  // Fetch workflows on mount
+  useEffect(() => {
+    workflowsAPI.list().then(res => {
+      const wfs = res.data?.workflows || [];
+      setWorkflows(wfs);
+      if (wfs.length > 0) setSelectedWorkflow(wfs[0].id);
+    }).catch(err => {
+      appendLog(`Failed to load workflows: ${err.message}`, 'error');
+    });
+  }, []);
+
+  // Connect WebSocket
+  useEffect(() => {
+    if (!token) return;
+    
+    // In dev, usually ws://localhost:8000
+    // We infer the WS URL from the current window location, replacing http with ws
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const host = window.location.host === 'localhost:5173' ? 'localhost:8000' : window.location.host;
+    const wsUrl = `${protocol}//${host}/api/v1/ws/dashboard?token=${token}`;
+    
+    try {
+      const ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
+      
+      ws.onopen = () => {
+        appendLog('WebSocket telemetry channel established.', 'system');
+      };
+      
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          // Only log if it belongs to our active execution or is a broadcast system msg
+          if (data.type === 'execution_log' && data.execution_id === activeExecId) {
+             appendLog(data.message, data.level || 'info');
+             if (data.status) setExecStatus(data.status); // running, completed, failed
+          } else if (data.type === 'system') {
+             appendLog(`[SYSTEM] ${data.message}`, 'system');
+          }
+        } catch (e) {
+          console.error("WS Parse error", e);
+        }
+      };
+      
+      ws.onerror = () => {
+        appendLog('WebSocket telemetry connection error.', 'error');
+      };
+      
+      ws.onclose = () => {
+        appendLog('WebSocket telemetry channel closed.', 'system');
+      };
+    } catch (e) {
+      appendLog(`WS Setup Error: ${e.message}`, 'error');
+    }
+    
+    return () => {
+      if (wsRef.current) {
+        wsRef.current.close();
       }
     };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, []);
+  }, [token, activeExecId]);
 
-  // Cleanup polling
-  useEffect(() => {
-    return () => { if (pollRef.current) clearInterval(pollRef.current); };
-  }, []);
+  const appendLog = (msg, type = 'info') => {
+    setLogs(prev => [...prev, { time: new Date(), msg, type }]);
+  };
 
-  // ─── Workflow Search ───────────────────────────
-  const handleSearch = async (q) => {
-    setSearchQuery(q);
-    if (q.length < 2) { setSearchResults([]); return; }
-    setIsSearching(true);
+  const handleExecute = async () => {
+    if (!selectedWorkflow) return;
+    
+    let parsedInput = {};
     try {
-      const res = await api.get(`/memory/search?query=${encodeURIComponent(q)}`);
-      setSearchResults(res.data.data || []);
-      setShowResults(true);
-    } catch (err) {
-      console.error('Search failed:', err);
+      parsedInput = JSON.parse(inputData);
+    } catch (e) {
+      appendLog('Invalid JSON input data.', 'error');
+      return;
     }
-    setIsSearching(false);
-  };
 
-  const selectResult = (item) => {
-    setUrl(item.domain?.startsWith('http') ? item.domain : `https://${item.domain}`);
-    setIntent(item.intent);
-    setSearchQuery('');
-    setSearchResults([]);
-    setShowResults(false);
-  };
-
-  // ─── Launch Agent ──────────────────────────────
-  const handleLaunch = async (e) => {
-    e.preventDefault();
-    if (!url || !intent) return;
-
-    setLoading(true);
-    setExecStatus('queued');
-    setExecLog([
-      { time: new Date(), msg: `Dispatching Auto-Pilot for intent: ${intent}`, type: 'info' },
+    setExecStatus('running');
+    setLogs([
+      { time: new Date(), msg: 'Initializing execution sequence...', type: 'system' }
     ]);
+    setActiveExecId(null);
 
     try {
-      // Dispatch via extension bridge
-      window.dispatchEvent(new CustomEvent('ANTIGRAVITY_START_AUTOPILOT', {
-        detail: { intent, url, session_id: sessionId }
-      }));
-
-      setExecLog((prev) => [
-        ...prev,
-        { time: new Date(), msg: '✅ Auto-Pilot extension signal sent', type: 'success' },
-      ]);
-      setExecStatus('running');
-
-      // Start polling for status
-      pollRef.current = setInterval(async () => {
+      appendLog(`Dispatching workflow [${selectedWorkflow}] to core engine...`, 'info');
+      const res = await workflowsAPI.execute(selectedWorkflow, {
+        input_data: parsedInput,
+        environment: 'production'
+      });
+      
+      const execId = res.data.execution_id;
+      setActiveExecId(execId);
+      appendLog(`Execution ID generated: ${execId}`, 'success');
+      appendLog('Awaiting worker allocation...', 'info');
+      
+      // Fallback polling just in case WS is silent
+      const pollInterval = setInterval(async () => {
         try {
-          const res = await api.get(`/agent/status/${sessionId}`);
-          setStatusData(res.data);
-          if (res.data.status === 'completed') {
-            setExecStatus('completed');
-            setExecLog((prev) => [...prev, { time: new Date(), msg: '✅ Workflow completed successfully', type: 'success' }]);
-            clearInterval(pollRef.current);
-          } else if (res.data.status === 'failed') {
-            setExecStatus('failed');
-            setExecLog((prev) => [...prev, { time: new Date(), msg: `❌ Workflow failed: ${res.data.error || 'Unknown'}`, type: 'error' }]);
-            clearInterval(pollRef.current);
+          const statusRes = await workflowsAPI.getExecution(execId);
+          const currentStatus = statusRes.data.status;
+          setExecStatus(currentStatus);
+          
+          if (currentStatus === 'completed' || currentStatus === 'failed') {
+            clearInterval(pollInterval);
+            appendLog(`Execution finished with status: ${currentStatus.toUpperCase()}`, currentStatus === 'completed' ? 'success' : 'error');
           }
-        } catch {
-          // Status endpoint may not exist yet — that's fine
+        } catch (e) {
+          // ignore poll errors
         }
       }, 3000);
-
+      
+      // Clear interval on unmount
+      return () => clearInterval(pollInterval);
+      
     } catch (err) {
+      appendLog(`Dispatch failed: ${err.message}`, 'error');
       setExecStatus('failed');
-      setExecLog((prev) => [...prev, { time: new Date(), msg: `❌ Launch failed: ${err.message}`, type: 'error' }]);
     }
-    setLoading(false);
   };
 
-  const handleReset = () => {
-    if (pollRef.current) clearInterval(pollRef.current);
-    setExecStatus('idle');
-    setExecLog([]);
-    setStatusData(null);
-    setSessionId(`xp_${Date.now().toString(36)}`);
-    setUrl('');
-    setIntent('');
+  const handleStop = async () => {
+    if (!activeExecId) return;
+    appendLog(`Sending cancellation signal to execution [${activeExecId}]...`, 'warning');
+    try {
+      await workflowsAPI.cancelExecution(activeExecId);
+      setExecStatus('failed');
+      appendLog('Execution cancelled by operator.', 'error');
+    } catch (err) {
+      appendLog(`Failed to cancel: ${err.message}`, 'error');
+    }
   };
-
-  const currentStatus = STATUS_CONFIG[execStatus];
-  const StatusIcon = currentStatus.icon;
 
   return (
-    <div className="xp-animate-fade-in">
-      {/* ─── Page Header ──────────────────────────── */}
-      <div className="xp-page-header">
-        <div>
-          <h1 className="xp-page-title">Execute Agent</h1>
-          <p className="xp-page-subtitle">Launch autonomous browser workflows</p>
+    <div className="xp-animate-fade-in" style={{ padding: 'var(--xp-space-8)', maxWidth: '1400px', margin: '0 auto', display: 'flex', gap: 'var(--xp-space-6)', height: 'calc(100vh - 100px)' }}>
+      
+      {/* ─── Left Panel: Controls ─────────────────────────────────── */}
+      <div style={{ width: '380px', display: 'flex', flexDirection: 'column', gap: 'var(--xp-space-6)', flexShrink: 0 }}>
+        
+        <div style={{ background: 'var(--xp-bg-surface)', border: '1px solid var(--xp-border-default)', borderRadius: 'var(--xp-radius-lg)', padding: 'var(--xp-space-5)' }}>
+          <h2 style={{ fontSize: 'var(--xp-text-lg)', fontWeight: 700, color: 'var(--xp-text-primary)', marginBottom: 'var(--xp-space-4)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Cpu size={20} color="var(--xp-cyan)" /> Dispatch Engine
+          </h2>
+          
+          <div style={{ marginBottom: 'var(--xp-space-4)' }}>
+            <label style={{ fontSize: 'var(--xp-text-sm)', color: 'var(--xp-text-muted)', display: 'block', marginBottom: '8px', fontWeight: 600 }}>Target Workflow</label>
+            <select 
+              className="xp-input" 
+              value={selectedWorkflow} 
+              onChange={e => setSelectedWorkflow(e.target.value)}
+              disabled={execStatus === 'running'}
+            >
+              {workflows.length === 0 ? (
+                <option value="">No workflows available</option>
+              ) : (
+                workflows.map(wf => (
+                  <option key={wf.id} value={wf.id}>{wf.name} ({wf.id.slice(0,6)})</option>
+                ))
+              )}
+            </select>
+          </div>
+
+          <div style={{ marginBottom: 'var(--xp-space-6)' }}>
+            <label style={{ fontSize: 'var(--xp-text-sm)', color: 'var(--xp-text-muted)', display: 'block', marginBottom: '8px', fontWeight: 600 }}>Input Payload (JSON)</label>
+            <textarea 
+              className="xp-input" 
+              style={{ height: '140px', fontFamily: 'var(--xp-font-mono)', fontSize: '12px', resize: 'none' }}
+              value={inputData}
+              onChange={e => setInputData(e.target.value)}
+              disabled={execStatus === 'running'}
+            />
+          </div>
+
+          <div style={{ display: 'flex', gap: '12px' }}>
+            <button 
+              className="xp-btn xp-btn-primary" 
+              style={{ flex: 1, display: 'flex', justifyContent: 'center', gap: '8px' }}
+              onClick={handleExecute}
+              disabled={execStatus === 'running' || !selectedWorkflow}
+            >
+              {execStatus === 'running' ? <Loader2 size={16} className="xp-animate-spin" /> : <Play size={16} />}
+              {execStatus === 'running' ? 'Executing...' : 'Launch Sequence'}
+            </button>
+            
+            <button 
+              className="xp-btn" 
+              style={{ 
+                background: execStatus === 'running' ? '#ef444420' : 'var(--xp-bg-subtle)', 
+                color: execStatus === 'running' ? '#ef4444' : 'var(--xp-text-muted)',
+                borderColor: execStatus === 'running' ? '#ef444440' : 'transparent',
+                width: '48px', padding: 0, display: 'flex', justifyContent: 'center' 
+              }}
+              onClick={handleStop}
+              disabled={execStatus !== 'running'}
+              title="Force Stop"
+            >
+              <StopCircle size={20} />
+            </button>
+          </div>
         </div>
-        {execStatus !== 'idle' && (
-          <button className="xp-btn xp-btn-secondary" onClick={handleReset}>
-            <RotateCcw size={14} /> New Session
-          </button>
-        )}
+
+        {/* Status Card */}
+        <div style={{ background: 'var(--xp-bg-surface)', border: '1px solid var(--xp-border-default)', borderRadius: 'var(--xp-radius-lg)', padding: 'var(--xp-space-5)' }}>
+           <h3 style={{ fontSize: 'var(--xp-text-sm)', fontWeight: 600, color: 'var(--xp-text-muted)', textTransform: 'uppercase', marginBottom: '16px' }}>
+             Telemetry Status
+           </h3>
+           
+           <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginBottom: '16px' }}>
+             <div style={{
+               width: 48, height: 48, borderRadius: '12px',
+               background: execStatus === 'running' ? '#06b6d415' : execStatus === 'completed' ? '#10b98115' : execStatus === 'failed' ? '#ef444415' : 'var(--xp-bg-subtle)',
+               color: execStatus === 'running' ? '#06b6d4' : execStatus === 'completed' ? '#10b981' : execStatus === 'failed' ? '#ef4444' : 'var(--xp-text-muted)',
+               display: 'flex', alignItems: 'center', justifyContent: 'center',
+               border: `1px solid ${execStatus === 'running' ? '#06b6d440' : execStatus === 'completed' ? '#10b98140' : execStatus === 'failed' ? '#ef444440' : 'var(--xp-border-subtle)'}`
+             }}>
+               {execStatus === 'running' ? <Activity size={24} className={execStatus === 'running' ? "xp-animate-pulse" : ""} /> : 
+                execStatus === 'completed' ? <CheckCircle size={24} /> : 
+                execStatus === 'failed' ? <XCircle size={24} /> : 
+                <Clock size={24} />}
+             </div>
+             <div>
+               <div style={{ fontSize: 'var(--xp-text-lg)', fontWeight: 700, color: 'var(--xp-text-primary)', textTransform: 'capitalize' }}>
+                 {execStatus}
+               </div>
+               <div style={{ fontSize: '12px', color: 'var(--xp-text-muted)', fontFamily: 'var(--xp-font-mono)' }}>
+                 {activeExecId ? activeExecId.slice(0, 12) : 'No active execution'}
+               </div>
+             </div>
+           </div>
+        </div>
+        
       </div>
 
-      <div className="xp-grid xp-grid-2">
-        {/* ─── Left: Launch Form ──────────────────── */}
-        <div>
-          {/* Workflow Search */}
-          <div className="xp-card" style={{ marginBottom: 'var(--xp-space-5)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--xp-space-2)', marginBottom: 'var(--xp-space-4)' }}>
-              <Search size={18} style={{ color: 'var(--xp-cyan)' }} />
-              <h3 style={{ fontSize: 'var(--xp-text-md)', margin: 0 }}>Discover Workflows</h3>
-            </div>
-            <div ref={searchRef} style={{ position: 'relative' }}>
-              <input
-                className="xp-input"
-                type="text"
-                placeholder="Search by intent, domain, or keyword..."
-                value={searchQuery}
-                onChange={(e) => handleSearch(e.target.value)}
-                onFocus={() => searchResults.length > 0 && setShowResults(true)}
-              />
-              {isSearching && (
-                <Loader2 size={16} className="xp-animate-spin"
-                  style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--xp-text-muted)' }}
-                />
-              )}
-              {showResults && searchResults.length > 0 && (
-                <div style={{
-                  position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0,
-                  background: 'var(--xp-bg-elevated)', border: '1px solid var(--xp-border-default)',
-                  borderRadius: 'var(--xp-radius-lg)', zIndex: 'var(--xp-z-dropdown)',
-                  maxHeight: '240px', overflowY: 'auto', boxShadow: 'var(--xp-shadow-lg)',
-                }} className="xp-animate-slide-up">
-                  {searchResults.map((item, i) => (
-                    <button key={i} onClick={() => selectResult(item)} style={{
-                      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                      width: '100%', padding: 'var(--xp-space-3) var(--xp-space-4)',
-                      background: 'transparent', border: 'none', borderBottom: '1px solid var(--xp-border-subtle)',
-                      color: 'var(--xp-text-primary)', fontSize: 'var(--xp-text-sm)', fontFamily: 'var(--xp-font-body)',
-                      cursor: 'pointer', textAlign: 'left', transition: 'background 100ms',
-                    }}
-                    onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.03)'}
-                    onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
-                    >
-                      <div>
-                        <div style={{ fontWeight: 'var(--xp-weight-medium)' }}>{item.intent}</div>
-                        <div style={{ fontSize: 'var(--xp-text-xs)', color: 'var(--xp-text-muted)' }}>
-                          {item.domain}
-                        </div>
-                      </div>
-                      <span className={`xp-badge ${item.tier?.includes('primary') ? 'xp-badge-success' : 'xp-badge-neutral'}`}>
-                        {item.tier}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Launch Form */}
-          <div className="xp-card">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--xp-space-2)', marginBottom: 'var(--xp-space-4)' }}>
-              <Play size={18} style={{ color: 'var(--xp-cyan)' }} />
-              <h3 style={{ fontSize: 'var(--xp-text-md)', margin: 0 }}>Launch Configuration</h3>
-            </div>
-
-            <form onSubmit={handleLaunch}>
-              <div className="xp-field" style={{ marginBottom: 'var(--xp-space-4)' }}>
-                <label className="xp-label">Session ID</label>
-                <input className="xp-input" value={sessionId}
-                  onChange={(e) => setSessionId(e.target.value)} required
-                  style={{ fontFamily: 'var(--xp-font-mono)', fontSize: 'var(--xp-text-xs)' }}
-                />
-              </div>
-              <div className="xp-field" style={{ marginBottom: 'var(--xp-space-4)' }}>
-                <label className="xp-label">
-                  <Globe size={11} style={{ display: 'inline', verticalAlign: 'middle', marginRight: '4px' }} />
-                  Target URL
-                </label>
-                <input className="xp-input" value={url}
-                  onChange={(e) => setUrl(e.target.value)} required
-                  placeholder="https://example.com"
-                />
-              </div>
-              <div className="xp-field" style={{ marginBottom: 'var(--xp-space-5)' }}>
-                <label className="xp-label">
-                  <Zap size={11} style={{ display: 'inline', verticalAlign: 'middle', marginRight: '4px' }} />
-                  Start Intent
-                </label>
-                <input className="xp-input" value={intent}
-                  onChange={(e) => setIntent(e.target.value)} required
-                  placeholder="e.g. login_action"
-                />
-              </div>
-
-              <button type="submit" className="xp-btn xp-btn-primary xp-btn-lg"
-                disabled={loading || execStatus === 'running'}
-                style={{ width: '100%' }}
-              >
-                {loading ? <Loader2 size={18} className="xp-animate-spin" /> : <Play size={16} />}
-                {execStatus === 'running' ? 'Agent Running...' : 'Launch Auto-Pilot'}
-              </button>
-            </form>
+      {/* ─── Right Panel: Terminal ─────────────────────────────────── */}
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', background: '#0a0a0a', border: '1px solid var(--xp-border-strong)', borderRadius: 'var(--xp-radius-lg)', overflow: 'hidden', boxShadow: '0 8px 32px rgba(0,0,0,0.4)' }}>
+        
+        {/* Terminal Header */}
+        <div style={{ background: '#111', padding: '12px 16px', borderBottom: '1px solid #222', display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <Terminal size={16} color="#666" />
+          <span style={{ fontSize: '13px', color: '#888', fontWeight: 600, fontFamily: 'var(--xp-font-mono)' }}>
+            tty1 — xio-core-orchestrator
+          </span>
+          <div style={{ marginLeft: 'auto', display: 'flex', gap: '6px' }}>
+            <div style={{ width: 10, height: 10, borderRadius: '50%', background: '#ef4444' }}></div>
+            <div style={{ width: 10, height: 10, borderRadius: '50%', background: '#f59e0b' }}></div>
+            <div style={{ width: 10, height: 10, borderRadius: '50%', background: '#10b981' }}></div>
           </div>
         </div>
 
-        {/* ─── Right: Execution Console ───────────── */}
-        <div>
-          {/* Status Card */}
-          <div className="xp-card" style={{
-            marginBottom: 'var(--xp-space-5)',
-            borderColor: execStatus === 'failed' ? 'rgba(239,68,68,0.3)' :
-                         execStatus === 'completed' ? 'rgba(6,214,160,0.3)' :
-                         execStatus === 'running' ? 'rgba(6,214,160,0.2)' : undefined,
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 'var(--xp-space-4)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--xp-space-3)' }}>
-                <StatusIcon size={20} style={{ color: currentStatus.color }} />
-                <h3 style={{ fontSize: 'var(--xp-text-md)', margin: 0 }}>Execution Status</h3>
-              </div>
-              <span className={`xp-badge ${
-                execStatus === 'completed' ? 'xp-badge-success' :
-                execStatus === 'failed' ? 'xp-badge-danger' :
-                execStatus === 'running' ? 'xp-badge-cyan' :
-                'xp-badge-neutral'
-              }`} style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                {currentStatus.label}
-              </span>
-            </div>
+        {/* Terminal Body */}
+        <div style={{ flex: 1, overflowY: 'auto', padding: '16px', fontFamily: 'var(--xp-font-mono)', fontSize: '13px', lineHeight: 1.6 }}>
+          {logs.map((log, i) => {
+            let color = '#ccc'; // info
+            if (log.type === 'system') color = '#06b6d4'; // cyan
+            if (log.type === 'success') color = '#10b981'; // green
+            if (log.type === 'error') color = '#ef4444'; // red
+            if (log.type === 'warning') color = '#f59e0b'; // orange
 
-            {statusData && (
-              <div style={{
-                display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--xp-space-3)',
-                padding: 'var(--xp-space-3)', background: 'var(--xp-bg-base)',
-                borderRadius: 'var(--xp-radius-md)', fontSize: 'var(--xp-text-sm)',
-              }}>
-                <div><span style={{ color: 'var(--xp-text-muted)' }}>Session:</span> <span className="xp-mono">{sessionId}</span></div>
-                <div><span style={{ color: 'var(--xp-text-muted)' }}>URL:</span> {statusData.url || url}</div>
-                <div><span style={{ color: 'var(--xp-text-muted)' }}>Intent:</span> {statusData.intent || intent}</div>
-                {statusData.error && (
-                  <div style={{ gridColumn: '1 / -1', color: 'var(--xp-danger)' }}>
-                    <strong>Error:</strong> {statusData.error}
-                  </div>
-                )}
+            const timeStr = log.time.toISOString().split('T')[1].slice(0, 12);
+            
+            return (
+              <div key={i} style={{ display: 'flex', gap: '12px', marginBottom: '6px', opacity: 0.9 }}>
+                <span style={{ color: '#555', flexShrink: 0 }}>[{timeStr}]</span>
+                <span style={{ color, wordBreak: 'break-all' }}>{log.msg}</span>
               </div>
-            )}
-
-            {execStatus === 'idle' && (
-              <div className="xp-empty" style={{ padding: 'var(--xp-space-8) 0' }}>
-                <Terminal size={32} className="xp-empty-icon" />
-                <div className="xp-empty-title">No active execution</div>
-                <div className="xp-empty-desc">Configure and launch a workflow to see live progress here.</div>
-              </div>
-            )}
-          </div>
-
-          {/* Execution Log */}
-          {execLog.length > 0 && (
-            <div className="xp-card">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--xp-space-2)', marginBottom: 'var(--xp-space-3)' }}>
-                <Terminal size={16} style={{ color: 'var(--xp-text-muted)' }} />
-                <h4 style={{ fontSize: 'var(--xp-text-sm)', margin: 0, color: 'var(--xp-text-secondary)' }}>Execution Log</h4>
-              </div>
-              <div style={{
-                background: 'var(--xp-bg-void)', borderRadius: 'var(--xp-radius-md)',
-                padding: 'var(--xp-space-3)', maxHeight: '300px', overflowY: 'auto',
-                fontFamily: 'var(--xp-font-mono)', fontSize: 'var(--xp-text-xs)',
-              }}>
-                {execLog.map((entry, i) => (
-                  <div key={i} style={{
-                    padding: '4px 0',
-                    color: entry.type === 'error' ? 'var(--xp-danger)' :
-                           entry.type === 'success' ? 'var(--xp-success)' : 'var(--xp-text-secondary)',
-                    borderBottom: '1px solid var(--xp-border-subtle)',
-                  }}>
-                    <span style={{ color: 'var(--xp-text-muted)', marginRight: '8px' }}>
-                      {entry.time.toLocaleTimeString()}
-                    </span>
-                    {entry.msg}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+            );
+          })}
+          <div ref={terminalEndRef} />
         </div>
+        
       </div>
     </div>
   );

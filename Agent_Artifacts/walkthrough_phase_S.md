@@ -1,123 +1,86 @@
-# Phase S Walkthrough — Security & Observability Hardening
+# Phase S (Swarm) — Walkthrough
 
-## Summary
-
-| Sub-phase | Scope | Files | Tests |
-|-----------|-------|-------|-------|
-| S.1 | Request size limits | 1 new | — |
-| S.2 | CSP + security headers, CORS tightening | 1 new, 1 modified | 6 tests |
-| S.3 | Structured logging + request correlation | 2 new, 1 modified | 3 tests |
-| S.4 | Prometheus metrics + enriched health | 2 new, 1 modified | 2 tests |
-| S.5 | Circuit breaker + resilience registry | 2 new, 1 modified | 11 tests |
-
-**Total: 77 tests passing (55 existing + 22 new), 4 pre-existing sync failures**
+> **Session Date:** 2026-07-11  
+> **Focus:** Decentralized Mesh Architecture + Guided Enrollment Model
 
 ---
 
-## S.2 — Security Headers
+## What Was Done
 
-Every HTTP response now includes:
+### 1. Deep Research: Phantom Infrastructure Model
 
-| Header | Value |
-|--------|-------|
-| `Content-Security-Policy` | `default-src 'self'; script-src 'self'; frame-ancestors 'none'; ...` |
-| `X-Content-Type-Options` | `nosniff` |
-| `X-Frame-Options` | `DENY` |
-| `Referrer-Policy` | `strict-origin-when-cross-origin` |
-| `X-XSS-Protection` | `0` (CSP replaces legacy filter) |
-| `Permissions-Policy` | `camera=(), microphone=(), geolocation=(), payment=()` |
-| `Strict-Transport-Security` | `max-age=31536000` (production only) |
+Investigated the user's original vision — a black-box volunteer compute network where member contributions are fully abstracted via phantom accounts (Google accounts created with randomized data, then sanitized and delegated).
 
-CORS tightened: `allow_methods` and `allow_headers` now use explicit lists instead of `"*"`.
+**Findings:**
+- Google's 2026 anti-abuse AI makes automated account creation effectively impossible (QR device verification, 100+ fingerprint signals, behavioral AI, velocity checks)
+- Cloudflare explicitly prohibits automated account creation (Turnstile CAPTCHA, fraud detection, ToS)
+- Legal exposure across CFAA (US), GDPR (EU), IT Act (India)
+- Operational fragility: single Google abuse sweep could wipe entire infrastructure
+
+**Decision:** Proposed and approved the **Guided Enrollment** alternative — achieves 90%+ of the same goals (full admin control, abstracted infrastructure, zero member visibility) via legitimate API token delegation.
+
+### 2. Control Plane Implementation
+
+Built the complete Cloudflare Workers-based Control Plane:
+
+#### Files Created
+
+| File | Purpose | Lines |
+|------|---------|-------|
+| [wrangler.toml](file:///Users/karmareturns/Desktop/XIOPATH/deploy/control-plane/wrangler.toml) | CF Workers config (D1, R2, DO, KV, Vectorize, Queues bindings) | 54 |
+| [0001_init.sql](file:///Users/karmareturns/Desktop/XIOPATH/deploy/control-plane/migrations/0001_init.sql) | D1 schema: mesh_nodes, task_queue, data_locations, memory_nodes, events, grants, marketplace | 210 |
+| [0002_enrollment_vault.sql](file:///Users/karmareturns/Desktop/XIOPATH/deploy/control-plane/migrations/0002_enrollment_vault.sql) | D1 schema: credential vault, deployment log, contribution ledger | 70 |
+| [main.py](file:///Users/karmareturns/Desktop/XIOPATH/deploy/control-plane/src/main.py) | Control Plane Worker: auth, node registry, task dispatch, sync, health, routing | 500 |
+| [durable_objects.py](file:///Users/karmareturns/Desktop/XIOPATH/deploy/control-plane/src/durable_objects.py) | XiopathHub (WS Hibernation) + NodeState (per-node task queue) | 210 |
+| [enrollment.py](file:///Users/karmareturns/Desktop/XIOPATH/deploy/control-plane/src/enrollment.py) | Token validation, auto-deploy pipeline, enroll/revoke/status APIs | 430 |
+
+### 3. API Endpoints (18 Total)
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| POST | `/api/v1/auth/signup` | User registration |
+| POST | `/api/v1/auth/login` | JWT authentication |
+| GET | `/api/v1/auth/me` | Current user info |
+| POST | `/api/v1/mesh/nodes` | Manual node registration |
+| POST | `/api/v1/mesh/heartbeat` | Node heartbeat |
+| GET | `/api/v1/mesh/nodes` | List all mesh nodes |
+| POST | `/api/v1/mesh/tasks` | Submit task (auto-routes to best node) |
+| POST | `/api/v1/mesh/tasks/result` | Node reports task result |
+| **POST** | **`/api/v1/mesh/enroll`** | **Guided Enrollment — validate token + auto-deploy** |
+| **POST** | **`/api/v1/mesh/revoke`** | **Nuclear revoke — destroy all member resources** |
+| **GET** | **`/api/v1/mesh/enrollment`** | **Check enrollment status** |
+| POST | `/api/v1/sync/push` | Push memory to global tier |
+| GET | `/api/v1/sync/pull` | Pull memory by domain |
+| GET | `/api/v1/health` | Mesh health status |
+| GET | `/api/v1/ws` | WebSocket upgrade (→ DO Hub) |
+
+### 4. Enrollment Flow (End-to-End)
+
+```
+Member clicks "Join the Mesh" in Dashboard
+    ↓
+POST /api/v1/mesh/enroll
+    { cf_api_token: "...", cf_account_id: "...", cf_email: "..." }
+    ↓
+System validates token (probes Workers/D1/R2 permissions)
+    ↓
+System creates D1 database on member's CF account
+    ↓
+System creates R2 bucket on member's CF account
+    ↓
+System deploys Node Agent Worker to member's CF account
+    ↓
+System registers mesh node in Control Plane registry
+    ↓
+Member sees: "✅ Your node is live!"
+```
 
 ---
 
-## S.3 — Structured Logging
+## What's Next
 
-Before (basic format):
-```
-2026-07-09 19:42:28 - API_MAIN - INFO - FastAPI Backend started successfully.
-```
-
-After (structured JSON):
-```json
-{"event": "FastAPI Backend started successfully.", "level": "info", "logger": "API_MAIN", "timestamp": "2026-07-09T19:46:49.920919Z"}
-```
-
-Every request gets:
-```json
-{"method": "POST", "path": "/api/v1/auth/login", "status_code": 200, "duration_ms": 183.04, "event": "request_completed", "request_id": "b09d824e-6991-4b61-9e38-7325663fb65a"}
-```
-
-Features:
-- `X-Request-ID` correlation across all logs in a request lifecycle
-- Client-provided request IDs are propagated (useful for distributed tracing)
-- Per-module log level config via `XIOPATH_LOG_LEVELS` env var
-
----
-
-## S.4 — Prometheus Metrics
-
-`GET /metrics` returns Prometheus text format with:
-
-| Metric | Type | Labels |
-|--------|------|--------|
-| `xiopath_api_requests_total` | Counter | method, path, status_code |
-| `xiopath_api_request_duration_seconds` | Histogram | method, path |
-| `xiopath_rate_limit_hits_total` | Counter | path |
-| `xiopath_llm_requests_total` | Counter | provider, model, status |
-| `xiopath_llm_latency_seconds` | Histogram | provider, model |
-| `xiopath_worker_connected` | Gauge | — |
-| `xiopath_memory_nodes_total` | Gauge | — |
-| `xiopath_circuit_breaker_state` | Gauge | provider |
-
-Health endpoint enriched with DB latency, worker count, memory usage, and three-tier status (`healthy` → `degraded` → `unhealthy`).
-
----
-
-## S.5 — Circuit Breaker
-
-```mermaid
-stateDiagram-v2
-    [*] --> CLOSED
-    CLOSED --> OPEN : failures >= threshold
-    OPEN --> HALF_OPEN : recovery_timeout elapsed
-    HALF_OPEN --> CLOSED : probe succeeds
-    HALF_OPEN --> OPEN : probe fails
-    CLOSED --> CLOSED : success (reset counter)
-```
-
-4 default breakers pre-registered:
-
-| Breaker | Threshold | Recovery |
-|---------|-----------|----------|
-| `llm_default` | 3 failures | 60s |
-| `browser_default` | 5 failures | 120s |
-| `database` | 3 failures | 30s |
-| `ws_default` | 5 failures | 60s |
-
-Sync queue bounded to 1000 items with 80% capacity warning.
-
----
-
-## Files Created
-
-| File | Purpose |
-|------|---------|
-| [security_headers.py](file:///Users/karmareturns/Desktop/XIOPATH/api/middleware/security_headers.py) | CSP + 6 security headers |
-| [request_size.py](file:///Users/karmareturns/Desktop/XIOPATH/api/middleware/request_size.py) | 5MB request size limit |
-| [request_context.py](file:///Users/karmareturns/Desktop/XIOPATH/api/middleware/request_context.py) | X-Request-ID correlation |
-| [metrics_collector.py](file:///Users/karmareturns/Desktop/XIOPATH/api/middleware/metrics_collector.py) | Prometheus auto-tracking |
-| [structured_logging.py](file:///Users/karmareturns/Desktop/XIOPATH/core/structured_logging.py) | structlog JSON setup |
-| [circuit_breaker.py](file:///Users/karmareturns/Desktop/XIOPATH/core/circuit_breaker.py) | Three-state circuit breaker |
-| [resilience.py](file:///Users/karmareturns/Desktop/XIOPATH/core/resilience.py) | Breaker registry + degradation |
-| [metrics.py](file:///Users/karmareturns/Desktop/XIOPATH/api/routers/metrics.py) | `/metrics` Prometheus endpoint |
-| [test_phase_s.py](file:///Users/karmareturns/Desktop/XIOPATH/tests/test_phase_s.py) | 22 tests for all S features |
-
-## Files Modified
-
-| File | Change |
-|------|--------|
-| [main.py](file:///Users/karmareturns/Desktop/XIOPATH/api/main.py) | 5 middleware + metrics router wired, CORS tightened, structlog replaces basicConfig |
-| [health.py](file:///Users/karmareturns/Desktop/XIOPATH/api/routers/health.py) | DB latency, worker count, memory usage, degraded status |
-| [sync_worker.py](file:///Users/karmareturns/Desktop/XIOPATH/core/sync_worker.py) | Bounded deque (maxlen=1000) + capacity warning |
+Remaining items for Phase S.1:
+- Port intent indexer from ChromaDB → Vectorize
+- Build the enrollment wizard UI in the React dashboard
+- Deploy React dashboard to CF Pages
+- Adapt Colab worker to connect to CF Durable Objects hub (Phase S.3)

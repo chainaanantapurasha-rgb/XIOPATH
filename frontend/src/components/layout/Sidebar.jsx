@@ -10,7 +10,7 @@ import {
   LayoutDashboard, Play, History, KeyRound, Calendar,
   Network, AlertOctagon, ShieldCheck, BarChart3, FileText,
   Server, Settings, PanelLeftClose, PanelLeftOpen,
-  Cpu, Globe, Search, Store, Bot
+  Cpu, Globe, Search, Store, Bot, Building, Users, Tags
 } from 'lucide-react';
 import useAuthStore from '../../stores/authStore';
 
@@ -27,10 +27,13 @@ const CLIENT_NAV = [
   {
     title: 'Resources',
     items: [
+      { label: 'Actors', icon: Users, path: '/actors' },
+      { label: 'Types', icon: Tags, path: '/types' },
+      { label: 'Organizations', icon: Building, path: '/organizations' },
       { label: 'Vault', icon: KeyRound, path: '/vault' },
+      { label: 'Knowledge', icon: Search, path: '/knowledge' },
       { label: 'Workflows', icon: Network, path: '/workflows' },
       { label: 'Marketplace', icon: Store, path: '/marketplace' },
-      { label: 'Agents', icon: Bot, path: '/agents' },
     ],
   },
 ];
