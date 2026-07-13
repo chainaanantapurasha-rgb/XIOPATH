@@ -36,25 +36,25 @@ function AgentCard({ agent }) {
   const stateColor = STATE_COLORS[state] || STATE_COLORS.idle;
 
   return (
-    <div className="ag-card">
-      <div className="ag-card-header">
-        <div className="ag-card-icon">
+    <div className="xp-card">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--xp-space-3)' }}>
+        <div style={{ color: 'var(--xp-text-primary)' }}>
           <Icon size={20} />
         </div>
-        <span className="ag-state-badge" style={{ color: stateColor, borderColor: stateColor }}>
+        <span className="xp-badge" style={{ background: `${stateColor}20`, color: stateColor, borderColor: `${stateColor}40` }}>
           {state}
         </span>
       </div>
-      <h3 className="ag-card-name">{agent.name || agent.id?.slice(0, 12)}</h3>
-      <p className="ag-card-type">{agentType}</p>
-      <div className="ag-card-meta">
+      <h3 style={{ margin: '0 0 4px 0', fontSize: 'var(--xp-text-base)', fontWeight: 'var(--xp-weight-semibold)' }}>{agent.name || agent.id?.slice(0, 12)}</h3>
+      <p style={{ margin: 0, fontSize: 'var(--xp-text-xs)', color: 'var(--xp-text-muted)' }}>{agentType}</p>
+      <div style={{ display: 'flex', gap: 'var(--xp-space-3)', marginTop: 'var(--xp-space-4)', fontSize: 'var(--xp-text-xs)', color: 'var(--xp-text-secondary)' }}>
         {agent.created_at && (
-          <span className="ag-meta-item">
+          <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
             <Clock size={11} /> {new Date(agent.created_at).toLocaleDateString()}
           </span>
         )}
         {agent.version && (
-          <span className="ag-meta-item">
+          <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
             <Box size={11} /> v{agent.version}
           </span>
         )}
@@ -69,13 +69,13 @@ function EnvironmentRow({ env, onDelete }) {
   const envType = env.environment_type || 'workflow_bundle';
 
   return (
-    <div className="env-row">
-      <div className="env-row-icon">
+    <div className="xp-card" style={{ display: 'flex', alignItems: 'center', padding: 'var(--xp-space-4)', marginBottom: 'var(--xp-space-2)' }}>
+      <div style={{ width: 32, height: 32, borderRadius: 'var(--xp-radius-md)', background: 'var(--xp-bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginRight: 'var(--xp-space-4)', color: 'var(--xp-cyan)' }}>
         <Package size={18} />
       </div>
-      <div className="env-row-info">
-        <div className="env-row-name">{env.id?.slice(0, 16)}...</div>
-        <div className="env-row-meta">
+      <div style={{ flex: 1 }}>
+        <div style={{ fontWeight: 'var(--xp-weight-medium)', fontSize: 'var(--xp-text-sm)', marginBottom: '4px' }}>{env.id?.slice(0, 16)}...</div>
+        <div style={{ display: 'flex', gap: 'var(--xp-space-2)', fontSize: 'var(--xp-text-xs)', color: 'var(--xp-text-muted)' }}>
           <span>{envType}</span>
           <span>•</span>
           <span style={{ color: stateColor }}>{state}</span>
@@ -87,8 +87,8 @@ function EnvironmentRow({ env, onDelete }) {
           )}
         </div>
       </div>
-      <div className="env-row-actions">
-        <button className="env-action-btn" title="Archive" onClick={() => onDelete(env.id)}>
+      <div>
+        <button className="xp-btn xp-btn-ghost xp-btn-icon" title="Archive" onClick={() => onDelete(env.id)} style={{ color: 'var(--xp-text-muted)' }}>
           <Archive size={14} />
         </button>
       </div>
@@ -115,35 +115,47 @@ export default function AgentsPage() {
   }, [tab, fetchAgents, fetchEnvironments]);
 
   return (
-    <div className="ag-page xp-animate-fade-in">
+    <div className="xp-animate-fade-in" style={{ padding: 'var(--xp-space-6)' }}>
       {/* Header */}
-      <div className="ag-header">
+      <div className="xp-page-header">
         <div>
-          <h1 className="ag-title">
-            <Bot size={28} /> Agents & Environments
+          <h1 className="xp-page-title" style={{ display: 'flex', alignItems: 'center', gap: 'var(--xp-space-2)' }}>
+            <Bot size={28} style={{ color: 'var(--xp-cyan)' }} /> Agents & Environments
           </h1>
-          <p className="ag-subtitle">Manage your agents and installed workflow environments</p>
+          <p className="xp-page-subtitle">Manage your agents and installed workflow environments</p>
         </div>
-        <button className="mp-category-btn" onClick={handleRefresh}>
+        <button className="xp-btn xp-btn-secondary" onClick={handleRefresh}>
           <RefreshCw size={14} /> Refresh
         </button>
       </div>
 
       {/* Tabs */}
-      <div className="ag-tabs">
+      <div style={{ display: 'flex', gap: 'var(--xp-space-4)', borderBottom: '1px solid var(--xp-border-subtle)', marginBottom: 'var(--xp-space-6)' }}>
         <button
-          className={`ag-tab ${tab === 'agents' ? 'active' : ''}`}
+          style={{
+            background: 'none', border: 'none', padding: 'var(--xp-space-3) 0',
+            color: tab === 'agents' ? 'var(--xp-cyan)' : 'var(--xp-text-muted)',
+            borderBottom: tab === 'agents' ? '2px solid var(--xp-cyan)' : '2px solid transparent',
+            cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 'var(--xp-space-2)',
+            fontWeight: tab === 'agents' ? 600 : 400,
+          }}
           onClick={() => setTab('agents')}
         >
           <Bot size={15} /> Agents
-          <span className="ag-tab-count">{agents.length}</span>
+          <span className="xp-badge xp-badge-neutral">{agents.length}</span>
         </button>
         <button
-          className={`ag-tab ${tab === 'environments' ? 'active' : ''}`}
+          style={{
+            background: 'none', border: 'none', padding: 'var(--xp-space-3) 0',
+            color: tab === 'environments' ? 'var(--xp-cyan)' : 'var(--xp-text-muted)',
+            borderBottom: tab === 'environments' ? '2px solid var(--xp-cyan)' : '2px solid transparent',
+            cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 'var(--xp-space-2)',
+            fontWeight: tab === 'environments' ? 600 : 400,
+          }}
           onClick={() => setTab('environments')}
         >
           <Package size={15} /> Environments
-          <span className="ag-tab-count">{environments.length}</span>
+          <span className="xp-badge xp-badge-neutral">{environments.length}</span>
         </button>
       </div>
 
@@ -157,23 +169,24 @@ export default function AgentsPage() {
 
       {/* Loading */}
       {loading ? (
-        <div className="mp-loading">
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: 'var(--xp-space-12)', color: 'var(--xp-text-muted)' }}>
           <div className="xp-animate-spin" style={{
             width: 28, height: 28, border: '2px solid var(--xp-border-subtle)',
             borderTop: '2px solid var(--xp-cyan)', borderRadius: '50%',
+            marginBottom: 'var(--xp-space-3)'
           }} />
           <span>Loading...</span>
         </div>
       ) : tab === 'agents' ? (
         /* Agents Grid */
         agents.length === 0 ? (
-          <div className="mp-empty">
-            <Bot size={48} strokeWidth={1} />
-            <h3>No agents registered</h3>
-            <p>Agents will appear here once the ontology is seeded and agents are created.</p>
+          <div className="xp-empty">
+            <Bot size={48} className="xp-empty-icon" />
+            <div className="xp-empty-title">No agents registered</div>
+            <div className="xp-empty-desc">Agents will appear here once the ontology is seeded and agents are created.</div>
           </div>
         ) : (
-          <div className="ag-grid">
+          <div className="xp-grid xp-grid-3">
             {agents.map((agent) => (
               <AgentCard key={agent.id} agent={agent} />
             ))}
@@ -182,13 +195,13 @@ export default function AgentsPage() {
       ) : (
         /* Environments List */
         environments.length === 0 ? (
-          <div className="mp-empty">
-            <Package size={48} strokeWidth={1} />
-            <h3>No environments installed</h3>
-            <p>Browse the Marketplace to install workflow environments.</p>
+          <div className="xp-empty">
+            <Package size={48} className="xp-empty-icon" />
+            <div className="xp-empty-title">No environments installed</div>
+            <div className="xp-empty-desc">Browse the Marketplace to install workflow environments.</div>
           </div>
         ) : (
-          <div className="ag-env-list">
+          <div className="xp-stagger">
             {environments.map((env) => (
               <EnvironmentRow key={env.id} env={env} onDelete={deleteEnvironment} />
             ))}
