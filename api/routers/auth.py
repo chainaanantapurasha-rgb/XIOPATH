@@ -56,10 +56,9 @@ def _has_table(session, table_name: str) -> bool:
         return False
 
 
-class AuthRequest(BaseModel):
+class CredentialsRequest(BaseModel):
     username: str
     password: str
-    role: str = 'client'
 
     @field_validator('username')
     @classmethod
@@ -82,12 +81,13 @@ class AuthRequest(BaseModel):
             raise ValueError('Password must be at most 128 characters')
         return v
 
-    @field_validator('role')
-    @classmethod
-    def validate_role(cls, v):
-        if v not in ('client', 'admin'):
-            raise ValueError('Role must be either "client" or "admin"')
-        return v
+
+class SignupRequest(CredentialsRequest):
+    """Public registration input. Roles are always assigned server-side."""
+
+
+class LoginRequest(CredentialsRequest):
+    """Authentication input. Authorization claims are never client supplied."""
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -95,7 +95,7 @@ class AuthRequest(BaseModel):
 # ═════════════════════════════════════════════════════════════════════════════
 
 @router.post("/signup")
-async def signup(req: AuthRequest, request: Request):
+async def signup(req: SignupRequest, request: Request):
     """Create a new user account with password hashing."""
     db = request.app.state.db
     now = _utcnow()
@@ -121,8 +121,8 @@ async def signup(req: AuthRequest, request: Request):
                         'active', 'operational', 'standard', :now, 'signup')"""),
                 {
                     "id": actor_id,
-                    "subtype": "admin" if req.role == "admin" else "member",
-                    "role": req.role,
+                    "subtype": "member",
+                    "role": "client",
                     "alias": req.username,
                     "now": now.isoformat(),
                 }
@@ -145,7 +145,7 @@ async def signup(req: AuthRequest, request: Request):
                     "actor_id": actor_id,
                     "username": req.username,
                     "credential": password_hash,
-                    "role": req.role,
+                    "role": "client",
                     "now": now.isoformat(),
                 }
             )
@@ -172,7 +172,7 @@ async def signup(req: AuthRequest, request: Request):
 
             session.execute(
                 text("INSERT INTO users (id, username, password_hash, role) VALUES (:id, :u, :p, :r)"),
-                {"id": user_id, "u": req.username, "p": password_hash, "r": req.role}
+                {"id": user_id, "u": req.username, "p": password_hash, "r": "client"}
             )
             return {"status": "success", "message": "User created successfully"}
 
@@ -182,7 +182,7 @@ async def signup(req: AuthRequest, request: Request):
 # ═════════════════════════════════════════════════════════════════════════════
 
 @router.post("/login")
-async def login(req: AuthRequest, request: Request):
+async def login(req: LoginRequest, request: Request):
     """Authenticate user and return JWT token."""
     db = request.app.state.db
     now = _utcnow()

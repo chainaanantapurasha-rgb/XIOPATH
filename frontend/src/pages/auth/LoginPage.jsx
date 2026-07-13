@@ -13,7 +13,6 @@ export default function LoginPage() {
   const [isLogin, setIsLogin] = useState(true);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState('client');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -32,7 +31,7 @@ export default function LoginPage() {
         const user = await login(username, password);
         navigate(user.role === 'admin' ? '/admin' : '/dashboard');
       } else {
-        await signup(username, password, role);
+        await signup(username, password);
         setSuccess('Account created successfully. Please log in.');
         setIsLogin(true);
         setPassword('');
@@ -272,22 +271,6 @@ export default function LoginPage() {
                 </button>
               </div>
             </div>
-
-            {/* Role (signup only) */}
-            {!isLogin && (
-              <div className="xp-field" style={{ marginBottom: 'var(--xp-space-6)' }}>
-                <label className="xp-label" htmlFor="signup-role">Role</label>
-                <select
-                  id="signup-role"
-                  className="xp-select"
-                  value={role}
-                  onChange={(e) => setRole(e.target.value)}
-                >
-                  <option value="client">Client — Workflow Operator</option>
-                  <option value="admin">Admin — Platform Architect</option>
-                </select>
-              </div>
-            )}
 
             {/* Submit button */}
             <button

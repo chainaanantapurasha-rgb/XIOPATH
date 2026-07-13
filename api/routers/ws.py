@@ -17,6 +17,20 @@ from api.routers.auth import SECRET_KEY, ALGORITHM
 router = APIRouter(prefix="/ws", tags=["WebSocket"])
 logger = logging.getLogger(__name__)
 
+MAX_MESSAGE_BYTES = 16 * 1024
+ROLE_CHANNELS = {
+    "client": frozenset({"system", "default", "agents", "sessions"}),
+    "admin": frozenset({
+        "system", "default", "workers", "memory", "dlq", "sessions",
+        "agents", "analytics",
+    }),
+}
+
+
+def allowed_channels(role: str) -> frozenset[str]:
+    """Return the server-owned channel allowlist for a platform role."""
+    return ROLE_CHANNELS.get(role, ROLE_CHANNELS["client"])
+
 
 class ConnectionManager:
     """
@@ -42,18 +56,9 @@ class ConnectionManager:
             "ws": websocket,
             "user_id": user_id,
             "role": role,
-            "channels": {"system", "default"},  # Everyone gets system + default
+            "channels": set(allowed_channels(role)),
             "connected_at": datetime.now(timezone.utc).isoformat(),
         }
-        # Admins get all channels by default
-        if role == "admin":
-            self.connections[conn_id]["channels"].update(
-                {"workers", "memory", "dlq", "sessions", "agents", "analytics"}
-            )
-        else:
-            self.connections[conn_id]["channels"].update(
-                {"agents", "sessions"}
-            )
         logger.info(f"Dashboard client {conn_id} connected (user={user_id}, role={role})")
         return conn_id
 
@@ -171,6 +176,9 @@ async def websocket_dashboard(websocket: WebSocket, token: str = Query(default=N
     try:
         while True:
             raw = await websocket.receive_text()
+            if len(raw.encode("utf-8")) > MAX_MESSAGE_BYTES:
+                await websocket.close(code=1009, reason="Message too large")
+                break
             try:
                 message = json.loads(raw)
                 msg_type = message.get("type", "")
@@ -181,10 +189,15 @@ async def websocket_dashboard(websocket: WebSocket, token: str = Query(default=N
                         "payload": {"type": "pong"}
                     })
                 elif msg_type == "subscribe":
-                    # Client wants to subscribe to additional channels
                     channel = message.get("channel")
-                    if channel and conn_id in manager.connections:
+                    permitted = allowed_channels(role)
+                    if channel in permitted and conn_id in manager.connections:
                         manager.connections[conn_id]["channels"].add(channel)
+                    else:
+                        await manager.send_personal(conn_id, {
+                            "channel": "system",
+                            "payload": {"type": "subscription_denied"},
+                        })
                 elif msg_type == "unsubscribe":
                     channel = message.get("channel")
                     if channel and conn_id in manager.connections:

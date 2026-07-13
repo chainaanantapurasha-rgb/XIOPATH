@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, Request, BackgroundTasks, Depends, WebSocket, WebSocketDisconnect
 from api.schemas import ExecutionRequest, InferenceRequest, WorkerTokenRequest
-from api.routers.auth import get_current_user, SECRET_KEY, ALGORITHM
+from api.routers.auth import get_current_user, require_admin, SECRET_KEY, ALGORITHM
 from core.agent_loop import AgentLoop
 from core.gemini_engine import GeminiEngine
 from core.memory_manager import MemoryManager
@@ -108,7 +108,7 @@ async def get_worker_token(req: WorkerTokenRequest):
 
 
 @router.get("/workers")
-async def list_workers(user: dict = Depends(get_current_user)):
+async def list_workers(user: dict = Depends(require_admin)):
     """
     Returns a list of all connected workers with their metadata.
     Includes calculated uptime. Excludes raw WebSocket objects.

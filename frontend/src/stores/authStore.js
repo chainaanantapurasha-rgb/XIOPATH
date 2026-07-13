@@ -15,23 +15,28 @@ const useAuthStore = create((set, get) => ({
 
   // ─── Actions ───────────────────────────────────────────────
 
-  /** Hydrate from localStorage on app boot */
-  hydrate: () => {
+  /** Revalidate any persisted bearer token before trusting identity or role claims. */
+  hydrate: async () => {
     const token = localStorage.getItem('xp_token');
-    const userJson = localStorage.getItem('xp_user');
 
-    if (token && userJson) {
-      try {
-        const user = JSON.parse(userJson);
-        set({ user, token, isAuthenticated: true, isLoading: false });
-      } catch {
-        // Corrupted storage — clean up
-        localStorage.removeItem('xp_token');
-        localStorage.removeItem('xp_user');
-        set({ isLoading: false });
-      }
-    } else {
-      set({ isLoading: false });
+    if (!token) {
+      set({ user: null, token: null, isAuthenticated: false, isLoading: false });
+      return;
+    }
+
+    try {
+      const { data } = await api.get('/auth/me');
+      const user = {
+        id: data.actor_id,
+        username: data.username,
+        role: data.role,
+      };
+      localStorage.setItem('xp_user', JSON.stringify(user));
+      set({ user, token, isAuthenticated: true, isLoading: false });
+    } catch {
+      localStorage.removeItem('xp_token');
+      localStorage.removeItem('xp_user');
+      set({ user: null, token: null, isAuthenticated: false, isLoading: false });
     }
   },
 
@@ -49,9 +54,9 @@ const useAuthStore = create((set, get) => ({
     return user;
   },
 
-  /** Signup with username/password/role */
-  signup: async (username, password, role = 'client') => {
-    await api.post('/auth/signup', { username, password, role });
+  /** Public signup always creates a client account; roles are server-managed. */
+  signup: async (username, password) => {
+    await api.post('/auth/signup', { username, password });
   },
 
   /** Logout and clear state */

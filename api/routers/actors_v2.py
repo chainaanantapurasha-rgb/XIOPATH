@@ -153,9 +153,9 @@ class CreateBundleRequest(BaseModel):
 async def create_actor(
     req: CreateActorRequest,
     request: Request,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_admin),
 ):
-    """Register a new actor in the ontology."""
+    """Register a new actor in the ontology. Platform-admin only."""
     ontology = _get_ontology(request)
 
     registry = _get_type_registry(request)
@@ -179,7 +179,7 @@ async def create_actor(
     ontology.log_event(Event(
         actor_id=actor_id,
         event_type="state_change",
-        summary=f"Actor created: {req.alias or agent_id} ({req.actor_type}.{req.actor_subtype})",
+        summary=f"Actor created: {req.alias or actor_id} ({req.actor_type}.{req.actor_subtype})",
         payload={"created_by": user.get("sub")},
     ))
 
@@ -474,9 +474,9 @@ async def get_versions(
     with ontology.db.SessionLocal() as session:
         rows = session.execute(
             text("""SELECT * FROM actor_versions
-                    WHERE agent_id = :id AND branch = :branch
+                    WHERE actor_id = :id AND branch = :branch
                     ORDER BY created_at DESC"""),
-            {"id": agent_id, "branch": branch}
+            {"id": actor_id, "branch": branch}
         ).fetchall()
         versions = [dict(r._mapping) for r in rows]
     return {"versions": versions, "total": len(versions)}
@@ -496,8 +496,8 @@ async def approve_version(
 
     with ontology.db.safe_transaction() as session:
         row = session.execute(
-            text("SELECT * FROM actor_versions WHERE id = :id AND agent_id = :aid"),
-            {"id": version_id, "aid": agent_id}
+            text("SELECT * FROM actor_versions WHERE id = :id AND actor_id = :aid"),
+            {"id": version_id, "aid": actor_id}
         ).fetchone()
 
         if not row:
@@ -525,8 +525,8 @@ async def approve_version(
             session.execute(
                 text("""UPDATE actor_versions
                         SET is_current = 0
-                        WHERE agent_id = :aid AND branch = :branch AND is_current = 1"""),
-                {"aid": agent_id, "branch": version.get("branch", "main")}
+                        WHERE actor_id = :aid AND branch = :branch AND is_current = 1"""),
+                {"aid": actor_id, "branch": version.get("branch", "main")}
             )
             session.execute(
                 text("UPDATE actor_versions SET is_current = 1 WHERE id = :id"),
@@ -560,16 +560,16 @@ async def rollback_version(
         # Find target version (specified or previous)
         if target_version_id:
             row = session.execute(
-                text("SELECT * FROM actor_versions WHERE id = :id AND agent_id = :aid"),
-                {"id": target_version_id, "aid": agent_id}
+                text("SELECT * FROM actor_versions WHERE id = :id AND actor_id = :aid"),
+                {"id": target_version_id, "aid": actor_id}
             ).fetchone()
         else:
             # Get the second most recent approved version
             row = session.execute(
                 text("""SELECT * FROM actor_versions
-                        WHERE agent_id = :aid AND approval_status = 'approved'
+                        WHERE actor_id = :aid AND approval_status = 'approved'
                         ORDER BY created_at DESC LIMIT 1 OFFSET 1"""),
-                {"aid": agent_id}
+                {"aid": actor_id}
             ).fetchone()
 
         if not row:
@@ -580,7 +580,7 @@ async def rollback_version(
         # Apply the config snapshot
         config_snapshot = target.get("config_snapshot")
         if config_snapshot:
-            ontology.update_agent(agent_id, config=_from_json(config_snapshot))
+            ontology.update_actor(actor_id, config=_from_json(config_snapshot))
 
         # Create a rollback version entry
         rollback_hash = hashlib.sha256(
@@ -608,8 +608,8 @@ async def rollback_version(
         # Unset previous current
         session.execute(
             text("""UPDATE actor_versions SET is_current = 0
-                    WHERE agent_id = :aid AND id != :new_id"""),
-            {"aid": agent_id, "new_id": rollback_version.id}
+                    WHERE actor_id = :aid AND id != :new_id"""),
+            {"aid": actor_id, "new_id": rollback_version.id}
         )
 
     # Record the rollback operation
@@ -708,8 +708,8 @@ async def get_profiles(
     from sqlalchemy import text
     with ontology.db.SessionLocal() as session:
         rows = session.execute(
-            text("SELECT * FROM actor_profiles WHERE agent_id = :id ORDER BY created_at DESC"),
-            {"id": agent_id}
+            text("SELECT * FROM actor_profiles WHERE actor_id = :id ORDER BY created_at DESC"),
+            {"id": actor_id}
         ).fetchall()
         profiles = [dict(r._mapping) for r in rows]
     return {"profiles": profiles, "total": len(profiles)}

@@ -33,8 +33,8 @@ jobs:
           pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Check Python syntax
-        run: python -m py_compile api/main.py core/agent_loop.py core/memory_manager.py
+      - name: Check all Python syntax
+        run: python -m compileall -q api core colab deploy tests
 
       - name: Check imports
         run: |
@@ -77,12 +77,11 @@ jobs:
 
       - name: Run tests
         env:
-          JWT_SECRET_KEY: test-secret-key-for-ci
-          ENVIRONMENT: test
+          XIOPATH_JWT_SECRET: test-secret-key-for-ci-that-is-not-for-production
+          XIOPATH_ENV: test
         run: |
           python -m pytest tests/ -v --tb=short \
-            --junitxml=test-results.xml \
-            -x  # Stop on first failure
+            --junitxml=test-results.xml
 
       - name: Upload test results
         if: always()
@@ -90,6 +89,34 @@ jobs:
         with:
           name: test-results
           path: test-results.xml
+
+  frontend:
+    name: Frontend Quality Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install locked dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Test
+        working-directory: frontend
+        run: npm test
+
+      - name: Build
+        working-directory: frontend
+        run: npm run build
 
   # ── Docker Build ─────────────────────────────────
   docker:
