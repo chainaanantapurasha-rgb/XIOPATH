@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import api from '../../lib/api';
 import ModalPortal from '../../components/ModalPortal';
+import useToastStore from '../../stores/toastStore';
 
 const CRON_PRESETS = [
   { label: 'Every 5 minutes', cron: '*/5 * * * *' },
@@ -27,6 +28,7 @@ export default function SchedulePage() {
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
+  const addToast = useToastStore((s) => s.addToast);
 
   // Form state
   const [formName, setFormName] = useState('');
@@ -45,31 +47,12 @@ export default function SchedulePage() {
       const res = await api.get('/schedule/jobs');
       setJobs(res.data.jobs || []);
     } catch {
-      // Fallback to localStorage
-      const stored = localStorage.getItem('xp_scheduled_jobs');
-      setJobs(stored ? JSON.parse(stored) : [
-        {
-          id: 'sched_demo_1', name: 'Health Check — Google', url: 'https://google.com',
-          intent: 'check_page_loads', cron: '*/15 * * * *', enabled: true,
-          last_run: new Date(Date.now() - 900000).toISOString(),
-          next_run: new Date(Date.now() + 900000).toISOString(),
-          status: 'success', run_count: 48,
-        },
-        {
-          id: 'sched_demo_2', name: 'Daily Form Submit', url: 'https://forms.google.com',
-          intent: 'fill_daily_form', cron: '0 9 * * *', enabled: false,
-          last_run: new Date(Date.now() - 86400000).toISOString(),
-          next_run: null, status: 'paused', run_count: 12,
-        },
-      ]);
+      setJobs([]);
     }
     setLoading(false);
   };
 
-  const saveLocally = (updated) => {
-    localStorage.setItem('xp_scheduled_jobs', JSON.stringify(updated));
-    setJobs(updated);
-  };
+
 
   const handleCreate = async () => {
     if (!formName || !formUrl || !formIntent) {
@@ -85,6 +68,7 @@ export default function SchedulePage() {
 
     try {
       await api.post('/schedule/jobs', newJob);
+      addToast('Scheduled job created', 'success');
       fetchJobs();
       setShowModal(false);
       resetForm();
@@ -100,17 +84,17 @@ export default function SchedulePage() {
       await api.put(`/schedule/jobs/${id}/toggle`);
       fetchJobs();
     } catch (e) {
-      console.error('Failed to toggle job', e);
+      addToast('Failed to toggle job', 'error');
     }
   };
 
   const deleteJob = async (id) => {
-    if (!confirm('Delete this scheduled job? This cannot be undone.')) return;
     try {
       await api.delete(`/schedule/jobs/${id}`);
+      addToast('Job deleted', 'success');
       fetchJobs();
     } catch (e) {
-      console.error('Failed to delete job', e);
+      addToast('Failed to delete job', 'error');
     }
   };
 

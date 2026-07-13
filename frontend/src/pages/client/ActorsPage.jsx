@@ -7,18 +7,20 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { actorsAPI, typesAPI } from '../../lib/api-v2';
 import ModalPortal from '../../components/ModalPortal';
+import useToastStore from '../../stores/toastStore';
+import { Users, Bot, Cpu, Trash2 } from 'lucide-react';
 
 const ACTOR_TYPE_COLORS = {
-  human:   { bg: '#0d9488', label: '👤 Human' },
-  ai:      { bg: '#7c3aed', label: '🤖 AI' },
-  compute: { bg: '#2563eb', label: '⚡ Compute' },
+  human:   { bg: 'var(--xp-cyan)',   label: 'Human',   icon: Users },
+  ai:      { bg: 'var(--xp-purple)', label: 'AI',      icon: Bot },
+  compute: { bg: 'var(--xp-blue)',   label: 'Compute', icon: Cpu },
 };
 
 const STATUS_COLORS = {
-  active:     '#10b981',
-  inactive:   '#6b7280',
-  suspended:  '#ef4444',
-  archived:   '#9ca3af',
+  active:     'var(--xp-success)',
+  inactive:   'var(--xp-text-muted)',
+  suspended:  'var(--xp-danger)',
+  archived:   'var(--xp-text-disabled)',
 };
 
 export default function ActorsPage() {
@@ -27,6 +29,23 @@ export default function ActorsPage() {
   const [error, setError] = useState(null);
   const [selectedActor, setSelectedActor] = useState(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [typeFilter, setTypeFilter] = useState(null);
+  const addToast = useToastStore((s) => s.addToast);
+
+  const filteredActors = typeFilter
+    ? actors.filter(a => (a.actor_type || a.type) === typeFilter)
+    : actors;
+
+  const handleDelete = async (actorId, e) => {
+    e.stopPropagation();
+    try {
+      await actorsAPI.delete(actorId);
+      addToast('Actor deleted', 'success');
+      fetchActors();
+    } catch (err) {
+      addToast('Failed to delete: ' + err.message, 'error');
+    }
+  };
 
   const fetchActors = useCallback(async () => {
     try {
@@ -63,34 +82,45 @@ export default function ActorsPage() {
         </button>
       </div>
 
-      {/* Type filter chips */}
+      {/* Type filter chips (functional) */}
       <div style={{ display: 'flex', gap: 'var(--xp-space-2)', marginBottom: 'var(--xp-space-4)', flexWrap: 'wrap' }}>
-        {Object.entries(ACTOR_TYPE_COLORS).map(([type, { bg, label }]) => {
+        <button
+          onClick={() => setTypeFilter(null)}
+          className={`xp-badge ${!typeFilter ? 'xp-badge-cyan' : 'xp-badge-neutral'}`}
+          style={{ cursor: 'pointer', border: 'none', padding: '6px 12px', fontSize: 'var(--xp-text-xs)' }}
+        >
+          All ({actors.length})
+        </button>
+        {Object.entries(ACTOR_TYPE_COLORS).map(([type, { bg, label, icon: TypeIcon }]) => {
           const count = actors.filter(a => (a.actor_type || a.type) === type).length;
+          const isActive = typeFilter === type;
           return (
-            <div key={type} style={{
-              display: 'flex', alignItems: 'center', gap: '6px',
-              padding: '6px 12px', borderRadius: 'var(--xp-radius-full)',
-              background: `${bg}15`, border: `1px solid ${bg}40`,
-              fontSize: 'var(--xp-text-xs)', color: bg, fontWeight: 500,
-            }}>
-              {label}
+            <button
+              key={type}
+              onClick={() => setTypeFilter(isActive ? null : type)}
+              style={{
+                display: 'flex', alignItems: 'center', gap: '6px',
+                padding: '6px 12px', borderRadius: 'var(--xp-radius-full)',
+                background: isActive ? `${bg}25` : 'rgba(255,255,255,0.04)',
+                border: `1px solid ${isActive ? bg : 'var(--xp-border-subtle)'}`,
+                fontSize: 'var(--xp-text-xs)', color: isActive ? bg : 'var(--xp-text-secondary)',
+                fontWeight: 500, cursor: 'pointer', transition: 'all 200ms ease',
+              }}
+            >
+              <TypeIcon size={12} /> {label}
               <span style={{
-                background: bg, color: '#fff', borderRadius: 'var(--xp-radius-full)',
+                background: isActive ? bg : 'var(--xp-bg-elevated)', color: isActive ? 'white' : 'var(--xp-text-muted)',
+                borderRadius: 'var(--xp-radius-full)',
                 padding: '0 6px', fontSize: '10px', fontWeight: 700, lineHeight: '18px',
               }}>{count}</span>
-            </div>
+            </button>
           );
         })}
       </div>
 
       {/* Error state */}
       {error && (
-        <div style={{
-          padding: 'var(--xp-space-3)', borderRadius: 'var(--xp-radius-md)',
-          background: '#ef444415', border: '1px solid #ef444440', color: '#ef4444',
-          marginBottom: 'var(--xp-space-4)', fontSize: 'var(--xp-text-sm)',
-        }}>
+        <div className="xp-alert xp-alert-error" style={{ marginBottom: 'var(--xp-space-4)' }}>
           ⚠️ {error}
           <button onClick={fetchActors} style={{ marginLeft: 12, textDecoration: 'underline', background: 'none', border: 'none', color: 'inherit', cursor: 'pointer' }}>
             Retry
@@ -114,41 +144,52 @@ export default function ActorsPage() {
           display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
           gap: 'var(--xp-space-4)',
         }}>
-          {actors.map((actor) => {
+          {filteredActors.map((actor) => {
             const type = actor.actor_type || actor.type || 'compute';
             const subtype = actor.actor_subtype || actor.subtype || '';
             const status = actor.lifecycle_state || actor.status || 'active';
             const typeInfo = ACTOR_TYPE_COLORS[type] || ACTOR_TYPE_COLORS.compute;
+            const TypeIcon = typeInfo.icon || Cpu;
 
             return (
               <div
                 key={actor.id}
                 onClick={() => setSelectedActor(actor)}
-                className="xp-card"
+                className="xp-card-interactive"
                 style={{
-                  cursor: 'pointer', padding: 'var(--xp-space-4)',
+                  padding: 'var(--xp-space-4)',
                   borderLeft: `3px solid ${typeInfo.bg}`,
-                  transition: 'all 0.2s ease',
                 }}
-                onMouseEnter={(e) => { e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = 'var(--xp-shadow-lg)'; }}
-                onMouseLeave={(e) => { e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = 'none'; }}
               >
                 {/* Card header */}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 'var(--xp-space-3)' }}>
-                  <div>
-                    <div style={{ fontSize: 'var(--xp-text-base)', fontWeight: 'var(--xp-weight-semibold)', color: 'var(--xp-text-primary)' }}>
-                      {actor.role || actor.alias || actor.id?.slice(0, 8)}
-                    </div>
-                    <div style={{ fontSize: 'var(--xp-text-xs)', color: 'var(--xp-text-muted)', marginTop: 2 }}>
-                      {type}.{subtype}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--xp-space-2)' }}>
+                    <TypeIcon size={16} style={{ color: typeInfo.bg }} />
+                    <div>
+                      <div style={{ fontSize: 'var(--xp-text-base)', fontWeight: 'var(--xp-weight-semibold)', color: 'var(--xp-text-primary)' }}>
+                        {actor.role || actor.alias || actor.id?.slice(0, 8)}
+                      </div>
+                      <div style={{ fontSize: 'var(--xp-text-xs)', color: 'var(--xp-text-muted)', marginTop: 2 }}>
+                        {type}.{subtype}
+                      </div>
                     </div>
                   </div>
-                  <div style={{
-                    display: 'flex', alignItems: 'center', gap: 4,
-                    fontSize: 'var(--xp-text-xs)', color: STATUS_COLORS[status] || '#6b7280',
-                  }}>
-                    <div style={{ width: 6, height: 6, borderRadius: '50%', background: STATUS_COLORS[status] || '#6b7280' }} />
-                    {status}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div style={{
+                      display: 'flex', alignItems: 'center', gap: 4,
+                      fontSize: 'var(--xp-text-xs)', color: STATUS_COLORS[status] || 'var(--xp-text-muted)',
+                    }}>
+                      <div style={{ width: 6, height: 6, borderRadius: '50%', background: STATUS_COLORS[status] || 'var(--xp-text-muted)' }} />
+                      {status}
+                    </div>
+                    <button
+                      className="xp-btn xp-btn-ghost xp-btn-icon xp-btn-sm"
+                      onClick={(e) => handleDelete(actor.id, e)}
+                      title="Delete actor"
+                      style={{ color: 'var(--xp-text-muted)' }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
                   </div>
                 </div>
 
@@ -163,7 +204,7 @@ export default function ActorsPage() {
                 <div style={{
                   fontSize: '10px', fontFamily: 'var(--xp-font-mono)',
                   color: 'var(--xp-text-muted)', padding: '4px 8px',
-                  background: 'var(--xp-bg-subtle)', borderRadius: 'var(--xp-radius-sm)',
+                  background: 'var(--xp-bg-elevated)', borderRadius: 'var(--xp-radius-sm)',
                   overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                 }}>
                   {actor.id}
@@ -208,12 +249,15 @@ function ActorDetail({ actor, onClose }) {
   }, [actor.id]);
 
   return (
+    <>
+    {/* Backdrop overlay */}
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)', zIndex: 99 }} onClick={onClose} />
     <div style={{
       position: 'fixed', top: 0, right: 0, bottom: 0, width: 420,
       background: 'var(--xp-bg-surface)', borderLeft: '1px solid var(--xp-border-default)',
       zIndex: 100, padding: 'var(--xp-space-6)', overflowY: 'auto',
       boxShadow: 'var(--xp-shadow-xl)',
-    }} className="xp-animate-fade-in">
+    }} className="xp-animate-slide-right">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--xp-space-4)' }}>
         <h2 style={{ margin: 0, fontSize: 'var(--xp-text-lg)', fontWeight: 'var(--xp-weight-bold)', color: 'var(--xp-text-primary)' }}>
           Actor Detail
@@ -268,6 +312,7 @@ function ActorDetail({ actor, onClose }) {
         </div>
       )}
     </div>
+    </>
   );
 }
 
@@ -284,27 +329,23 @@ function CreateActorModal({ onClose, onCreated }) {
 
   // Fetch actor_type and actor_subtype from the Type Registry
   useEffect(() => {
-    import('../../lib/api-v2').then(({ typesAPI }) => {
-      Promise.all([
-        typesAPI.list('actor_type'),
-        typesAPI.list('actor_subtype')
-      ]).then(([typesRes, subtypesRes]) => {
-        const types = typesRes.data?.types || [];
-        const subs = subtypesRes.data?.types || [];
-        setActorTypes(types);
-        setSubtypes(subs);
-        
-        // Set defaults
-        if (types.length > 0) {
-          const defaultType = types.find(t => t.name === 'ai')?.name || types[0].name;
-          const matchingSubs = subs.filter(s => s.parent_name === defaultType);
-          const defaultSub = matchingSubs.length > 0 ? matchingSubs[0].name : '';
-          setForm(f => ({ ...f, actor_type: defaultType, actor_subtype: defaultSub }));
-        }
-      }).catch(err => {
-        setError("Failed to load types: " + err.message);
-      }).finally(() => setLoadingTypes(false));
-    });
+    Promise.all([
+      typesAPI.list('actor_type'),
+      typesAPI.list('actor_subtype')
+    ]).then(([typesRes, subtypesRes]) => {
+      const types = typesRes.data?.types || [];
+      const subs = subtypesRes.data?.types || [];
+      setActorTypes(types);
+      setSubtypes(subs);
+      if (types.length > 0) {
+        const defaultType = types.find(t => t.name === 'ai')?.name || types[0].name;
+        const matchingSubs = subs.filter(s => s.parent_name === defaultType);
+        const defaultSub = matchingSubs.length > 0 ? matchingSubs[0].name : '';
+        setForm(f => ({ ...f, actor_type: defaultType, actor_subtype: defaultSub }));
+      }
+    }).catch(err => {
+      setError('Failed to load types: ' + err.message);
+    }).finally(() => setLoadingTypes(false));
   }, []);
 
   // Update subtype when type changes
@@ -320,13 +361,8 @@ function CreateActorModal({ onClose, onCreated }) {
     if (!form.actor_type) { setError('Actor Type is required'); return; }
     setSubmitting(true);
     try {
-      import('../../lib/api-v2').then(async ({ actorsAPI }) => {
-        await actorsAPI.create(form);
-        onCreated();
-      }).catch(err => {
-         setError(err.message);
-         setSubmitting(false);
-      });
+      await actorsAPI.create(form);
+      onCreated();
     } catch (err) {
       setError(err.message);
       setSubmitting(false);
@@ -348,7 +384,7 @@ function CreateActorModal({ onClose, onCreated }) {
           Create Actor
         </h2>
 
-        {error && <div style={{ color: '#ef4444', fontSize: 'var(--xp-text-sm)', marginBottom: 12 }}>⚠️ {error}</div>}
+        {error && <div className="xp-alert xp-alert-error" style={{ marginBottom: 12 }}>{error}</div>}
 
         {loadingTypes ? (
           <div style={{ padding: '20px', textAlign: 'center', color: 'var(--xp-text-muted)' }}>Loading registry types...</div>

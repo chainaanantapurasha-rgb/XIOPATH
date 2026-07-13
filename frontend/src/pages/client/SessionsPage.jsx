@@ -11,6 +11,8 @@ import {
   Globe, Calendar, ArrowUpDown, ExternalLink
 } from 'lucide-react';
 import api from '../../lib/api';
+import { workflowsAPI } from '../../lib/api-v2';
+import useToastStore from '../../stores/toastStore';
 
 const STATUS_BADGES = {
   completed: { class: 'xp-badge-success', label: 'Completed', Icon: CheckCircle },
@@ -27,6 +29,8 @@ export default function SessionsPage() {
   const [sortOrder, setSortOrder] = useState('desc');
   const [expandedId, setExpandedId] = useState(null);
 
+  const addToast = useToastStore((s) => s.addToast);
+
   useEffect(() => {
     fetchSessions();
   }, []);
@@ -37,28 +41,7 @@ export default function SessionsPage() {
       const res = await api.get('/sessions');
       setSessions(res.data.sessions || []);
     } catch {
-      // Sessions endpoint may not exist yet — use mock data
-      setSessions([
-        {
-          id: 'xp_demo_001', intent: 'login_action', url: 'https://mail.google.com',
-          status: 'completed', steps: 5, duration: '12.3s',
-          started_at: new Date(Date.now() - 3600000).toISOString(),
-          finished_at: new Date(Date.now() - 3590000).toISOString(),
-        },
-        {
-          id: 'xp_demo_002', intent: 'search_products', url: 'https://amazon.com',
-          status: 'failed', steps: 3, duration: '8.1s',
-          error: 'Element not found: #search-results',
-          started_at: new Date(Date.now() - 7200000).toISOString(),
-          finished_at: new Date(Date.now() - 7190000).toISOString(),
-        },
-        {
-          id: 'xp_demo_003', intent: 'fill_form', url: 'https://forms.google.com',
-          status: 'completed', steps: 8, duration: '24.7s',
-          started_at: new Date(Date.now() - 86400000).toISOString(),
-          finished_at: new Date(Date.now() - 86375000).toISOString(),
-        },
-      ]);
+      setSessions([]);
     }
     setLoading(false);
   };
@@ -243,7 +226,18 @@ export default function SessionsPage() {
                               </div>
                             )}
                             <div style={{ display: 'flex', gap: 'var(--xp-space-2)', alignItems: 'flex-start' }}>
-                              <button className="xp-btn xp-btn-secondary xp-btn-sm">
+                              <button className="xp-btn xp-btn-secondary xp-btn-sm"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (s.workflow_id) {
+                                    workflowsAPI.execute(s.workflow_id, { input_data: {} })
+                                      .then(() => addToast('Re-run dispatched', 'success'))
+                                      .catch((err) => addToast('Re-run failed: ' + err.message, 'error'));
+                                  } else {
+                                    addToast('No workflow ID to re-run', 'warning');
+                                  }
+                                }}
+                              >
                                 <PlayCircle size={12} /> Re-Run
                               </button>
                             </div>

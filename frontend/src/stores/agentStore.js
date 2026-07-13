@@ -4,6 +4,7 @@
  * Zustand store for managing agents, environments, and their lifecycle.
  */
 import { create } from 'zustand';
+import apiV2 from '../lib/api-v2';
 import api from '../lib/api';
 
 const useAgentStore = create((set, get) => ({
@@ -18,7 +19,7 @@ const useAgentStore = create((set, get) => ({
   fetchAgents: async () => {
     set({ loading: true, error: null });
     try {
-      const { data } = await api.get('/v2/agents');
+      const { data } = await apiV2.get('/agents');
       set({ agents: data.agents || data || [], loading: false });
     } catch (err) {
       // Graceful fallback if ontology tables don't exist
@@ -29,7 +30,7 @@ const useAgentStore = create((set, get) => ({
   getAgent: async (agentId) => {
     set({ loading: true, error: null });
     try {
-      const { data } = await api.get(`/v2/agents/${agentId}`);
+      const { data } = await apiV2.get(`/agents/${agentId}`);
       set({ currentAgent: data, loading: false });
     } catch (err) {
       set({ error: err.message, loading: false });

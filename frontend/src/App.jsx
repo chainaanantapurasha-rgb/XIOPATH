@@ -9,6 +9,7 @@ import { Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import useAuthStore from './stores/authStore';
 import Shell from './components/layout/Shell';
 import CommandPalette from './components/ui/CommandPalette';
+import Toast from './components/ui/Toast';
 
 // ─── Code-split all pages via React.lazy ─────────────────────
 const LoginPage       = lazy(() => import('./pages/auth/LoginPage'));
@@ -58,6 +59,7 @@ import './styles/layout.css';
 import './styles/animations.css';
 import './styles/marketplace.css';
 import './styles/agents.css';
+import './styles/workflow-studio.css';
 
 /**
  * Protected Route wrapper — redirects to /login if not authenticated
@@ -171,8 +173,9 @@ export default function App() {
 
   return (
     <>
-      {/* Global Command Palette */}
+      {/* Global Overlays */}
       <CommandPalette isOpen={commandPaletteOpen} onClose={closePalette} />
+      <Toast />
 
       <Suspense fallback={<LoadingFallback />}>
       <Routes>

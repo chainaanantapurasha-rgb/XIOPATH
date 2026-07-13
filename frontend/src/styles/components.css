@@ -496,3 +496,71 @@
   opacity: 1;
   transform: translateX(-50%) scale(1);
 }
+
+/* ═══════════════════════════════════════════════════════════
+   ALERTS
+   ═══════════════════════════════════════════════════════════ */
+
+.xp-alert {
+  display: flex;
+  align-items: center;
+  gap: var(--xp-space-2);
+  padding: var(--xp-space-3) var(--xp-space-4);
+  font-size: var(--xp-text-sm);
+  border-radius: var(--xp-radius-md);
+  border: 1px solid transparent;
+}
+
+.xp-alert-error {
+  background: var(--xp-danger-bg);
+  color: var(--xp-danger);
+  border-color: rgba(239, 68, 68, 0.2);
+}
+
+.xp-alert-warning {
+  background: var(--xp-warning-bg);
+  color: var(--xp-warning);
+  border-color: rgba(245, 158, 11, 0.2);
+}
+
+.xp-alert-success {
+  background: var(--xp-success-bg);
+  color: var(--xp-success);
+  border-color: rgba(6, 214, 160, 0.2);
+}
+
+.xp-alert-info {
+  background: var(--xp-info-bg);
+  color: var(--xp-info);
+  border-color: rgba(59, 130, 246, 0.2);
+}
+
+/* ═══════════════════════════════════════════════════════════
+   TOGGLE SWITCH
+   ═══════════════════════════════════════════════════════════ */
+
+.xp-toggle {
+  width: 44px;
+  height: 24px;
+  border-radius: var(--xp-radius-full);
+  border: none;
+  cursor: pointer;
+  position: relative;
+  flex-shrink: 0;
+  transition: background 200ms ease;
+  outline: 1px solid var(--xp-border-default);
+}
+.xp-toggle-on { background: var(--xp-cyan); }
+.xp-toggle-off { background: var(--xp-bg-base); }
+.xp-toggle-knob {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: white;
+  position: absolute;
+  top: 3px;
+  transition: left 200ms ease;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+.xp-toggle-on .xp-toggle-knob { left: 23px; }
+.xp-toggle-off .xp-toggle-knob { left: 3px; }

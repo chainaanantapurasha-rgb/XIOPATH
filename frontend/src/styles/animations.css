@@ -173,6 +173,12 @@
   transition: transform var(--xp-duration-normal) var(--xp-ease-default);
 }
 
+/* ─── Toast Progress ──────────────────────────────────────── */
+@keyframes xp-toast-progress {
+  from { width: 100%; }
+  to   { width: 0%; }
+}
+
 /* ─── Reduced Motion ──────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

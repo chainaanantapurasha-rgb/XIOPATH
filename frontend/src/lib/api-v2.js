@@ -2,9 +2,9 @@
  * XIOPATH — v2 API Client
  * ========================
  * Wraps all v5.0 endpoints (actors, types, orgs, workflows, knowledge).
+ * Self-contained interceptors — no fragile cross-reference to v1 handlers.
  */
 import axios from 'axios';
-import api from './api';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
 
@@ -16,9 +16,54 @@ const apiV2 = axios.create({
   },
 });
 
-// Re-use the same interceptors from v1 for auth
-apiV2.interceptors.request.use(api.interceptors.request.handlers[0].fulfilled, api.interceptors.request.handlers[0].rejected);
-apiV2.interceptors.response.use(api.interceptors.response.handlers[0].fulfilled, api.interceptors.response.handlers[0].rejected);
+// Attach JWT token on every request
+apiV2.interceptors.request.use(
+  (config) => {
+    const token = localStorage.getItem('xp_token');
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+    return config;
+  },
+  (error) => Promise.reject(error)
+);
+
+// Unified error handling
+apiV2.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error.response) {
+      const { status, data } = error.response;
+
+      if (status === 401) {
+        localStorage.removeItem('xp_token');
+        localStorage.removeItem('xp_user');
+        if (window.location.pathname !== '/login') {
+          window.location.href = '/login';
+        }
+      }
+
+      const message = data?.detail
+        ? typeof data.detail === 'string'
+          ? data.detail
+          : Array.isArray(data.detail)
+            ? data.detail.map(d => `${d.loc?.join('.')}: ${d.msg}`).join(', ')
+            : 'An error occurred'
+        : data?.error?.message || error.message;
+
+      return Promise.reject(new Error(message));
+    }
+
+    if (error.code === 'ECONNABORTED') {
+      return Promise.reject(new Error('Request timed out. Please try again.'));
+    }
+
+    return Promise.reject(new Error('Unable to connect to the server.'));
+  }
+);
+
+// v1 reference for health endpoint only (remains on v1)
+import api from './api';
 
 // ═════════════════════════════════════════════════════════════
 // ACTORS
@@ -77,7 +122,6 @@ export const workflowsAPI = {
   execute:    (id, data={}) => apiV2.post(`/workflows/${id}/execute`, data),
   executions: (id, params)  => apiV2.get(`/workflows/${id}/executions`, { params }),
   stats:      (id)          => apiV2.get(`/workflows/${id}/stats`),
-  // Execution lifecycle
   getExecution:    (id)     => apiV2.get(`/executions/${id}`),
   pauseExecution:  (id)     => apiV2.post(`/executions/${id}/pause`),
   resumeExecution: (id)     => apiV2.post(`/executions/${id}/resume`),
@@ -85,7 +129,7 @@ export const workflowsAPI = {
 };
 
 // ═════════════════════════════════════════════════════════════
-// HEALTH
+// HEALTH (remains on v1)
 // ═════════════════════════════════════════════════════════════
 
 export const healthAPI = {
@@ -93,10 +137,12 @@ export const healthAPI = {
 };
 
 // ═════════════════════════════════════════════════════════════
-// MEMORY
+// MEMORY (v2)
 // ═════════════════════════════════════════════════════════════
 
 export const memoryAPI = {
-  search: (query) => api.get('/memory/search', { params: { query } }),
-  graph: (url, intent) => api.get('/memory/graph', { params: { url, intent } }),
+  search: (query) => apiV2.get('/memory/search', { params: { query } }),
+  graph: (url, intent) => apiV2.get('/memory/graph', { params: { url, intent } }),
 };
+
+export default apiV2;
