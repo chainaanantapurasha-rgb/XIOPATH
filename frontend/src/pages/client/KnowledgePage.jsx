@@ -12,7 +12,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import {
   Search, BrainCircuit, ShieldCheck, ChevronRight,
-  Database, Network, Zap, GitCommit, Layers, Globe
+  Database, Network, Zap, GitCommit, Layers, Globe, X, Code2
 } from 'lucide-react';
 import { memoryAPI } from '../../lib/api-v2';
 
@@ -77,13 +77,35 @@ export default function KnowledgePage() {
   const [activeUrl, setActiveUrl] = useState(null);
   const [isLoadingGraph, setIsLoadingGraph] = useState(false);
   const [error, setError] = useState(null);
+  const [selectedNodeData, setSelectedNodeData] = useState(null);
   
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState([]);
 
+  // Initial load
+  useEffect(() => {
+    // Perform an initial blank search to populate the knowledge graph list
+    const doInitialSearch = async () => {
+      setIsSearching(true);
+      try {
+        const res = await memoryAPI.search('');
+        const results = res.data?.data || res.data?.results || [];
+        setSearchResults(Array.isArray(results) ? results : []);
+        if (Array.isArray(results) && results.length > 0) {
+          loadGraph(results[0].intent, results[0].url || 'unknown');
+        }
+      } catch (err) {
+        console.error("Initial load failed:", err);
+      } finally {
+        setIsSearching(false);
+      }
+    };
+    doInitialSearch();
+  }, []);
+
   const handleSearch = async (e) => {
-    e.preventDefault();
-    if (!query.trim()) return;
+    e?.preventDefault();
+    if (!query.trim() && e) return;
     
     setIsSearching(true);
     setError(null);
@@ -114,6 +136,7 @@ export default function KnowledgePage() {
     setActiveIntent(intent);
     setActiveUrl(url);
     setError(null);
+    setSelectedNodeData(null);
     try {
       const res = await memoryAPI.graph(url, intent);
       const graphData = res.data;
@@ -168,6 +191,10 @@ export default function KnowledgePage() {
       setIsLoadingGraph(false);
     }
   };
+
+  const onNodeClick = useCallback((event, node) => {
+    setSelectedNodeData(node.data);
+  }, []);
 
   return (
     <div className="xp-animate-fade-in" style={{ display: 'flex', height: '100%', width: '100%' }}>
@@ -241,10 +268,11 @@ export default function KnowledgePage() {
       </div>
 
       {/* ─── Main Canvas Area ───────────────────────────────────── */}
-      <div style={{ flex: 1, position: 'relative', background: 'var(--xp-bg-void)' }}>
+      <div style={{ flex: 1, position: 'relative', background: 'var(--xp-bg-void)', display: 'flex' }}>
         {error && (
-          <div style={{ position: 'absolute', top: 20, left: '50%', transform: 'translateX(-50%)', zIndex: 10, background: 'var(--xp-danger-bg)', color: 'var(--xp-danger)', padding: '8px 16px', borderRadius: 'var(--xp-radius-md)', border: '1px solid var(--xp-danger)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div style={{ position: 'absolute', top: 20, left: '50%', transform: 'translateX(-50%)', zIndex: 10, background: 'var(--xp-danger-bg)', color: 'var(--xp-danger)', padding: '8px 16px', borderRadius: 'var(--xp-radius-md)', border: '1px solid var(--xp-danger)', display: 'flex', alignItems: 'center', gap: '8px', boxShadow: 'var(--xp-shadow-lg)' }}>
             <Zap size={16} /> {error}
+            <button onClick={() => setError(null)} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', display: 'flex' }}><X size={14} /></button>
           </div>
         )}
         
@@ -263,13 +291,74 @@ export default function KnowledgePage() {
             edges={edges}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
+            onNodeClick={onNodeClick}
             nodeTypes={nodeTypes}
             fitView
             style={{ background: 'var(--xp-bg-void)' }}
           >
             <Background color="var(--xp-border-strong)" gap={24} size={2} />
             <Controls style={{ background: 'var(--xp-bg-surface)', border: '1px solid var(--xp-border-default)' }} />
+            <MiniMap 
+              nodeColor={(n) => n.data.isRoot ? 'var(--xp-purple)' : 'var(--xp-cyan)'} 
+              style={{ background: 'var(--xp-bg-surface)', border: '1px solid var(--xp-border-default)', borderRadius: 'var(--xp-radius-md)' }} 
+              maskColor="var(--xp-bg-void)" 
+            />
           </ReactFlow>
+        )}
+        
+        {/* Node Detail Panel */}
+        {selectedNodeData && (
+          <div className="xp-animate-slide-right" style={{
+            width: '320px', flexShrink: 0, background: 'var(--xp-bg-surface)', 
+            borderLeft: '1px solid var(--xp-border-default)', padding: 'var(--xp-space-6)',
+            overflowY: 'auto', display: 'flex', flexDirection: 'column'
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--xp-space-6)' }}>
+              <h3 style={{ margin: 0, fontSize: 'var(--xp-text-lg)', color: 'var(--xp-text-primary)' }}>Node Details</h3>
+              <button onClick={() => setSelectedNodeData(null)} style={{ background: 'none', border: 'none', color: 'var(--xp-text-muted)', cursor: 'pointer' }}><X size={16}/></button>
+            </div>
+            
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--xp-space-4)' }}>
+              <div>
+                <div style={{ fontSize: 'var(--xp-text-xs)', color: 'var(--xp-text-muted)', textTransform: 'uppercase' }}>Type / Intent</div>
+                <div style={{ fontSize: 'var(--xp-text-sm)', color: 'var(--xp-text-primary)', marginTop: '4px', fontWeight: 600 }}>{selectedNodeData.action_type || selectedNodeData.intent}</div>
+              </div>
+              
+              {selectedNodeData.face_value && (
+                <div>
+                  <div style={{ fontSize: 'var(--xp-text-xs)', color: 'var(--xp-text-muted)', textTransform: 'uppercase' }}>Face Value</div>
+                  <div style={{ fontSize: 'var(--xp-text-sm)', color: 'var(--xp-text-secondary)', marginTop: '4px', wordBreak: 'break-all' }}>{selectedNodeData.face_value}</div>
+                </div>
+              )}
+              
+              {selectedNodeData.url && (
+                <div>
+                  <div style={{ fontSize: 'var(--xp-text-xs)', color: 'var(--xp-text-muted)', textTransform: 'uppercase' }}>URL Context</div>
+                  <div style={{ fontSize: 'var(--xp-text-sm)', color: 'var(--xp-cyan)', marginTop: '4px', wordBreak: 'break-all' }}>{selectedNodeData.url}</div>
+                </div>
+              )}
+
+              <div>
+                <div style={{ fontSize: 'var(--xp-text-xs)', color: 'var(--xp-text-muted)', textTransform: 'uppercase' }}>Tier</div>
+                <div style={{ fontSize: 'var(--xp-text-sm)', color: 'var(--xp-purple)', marginTop: '4px', fontFamily: 'var(--xp-font-mono)' }}>{selectedNodeData.tier || 'Unknown'}</div>
+              </div>
+              
+              {selectedNodeData.parameters && (
+                <div style={{ marginTop: '8px' }}>
+                  <div style={{ fontSize: 'var(--xp-text-xs)', color: 'var(--xp-text-muted)', textTransform: 'uppercase', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <Code2 size={14} /> Parameters
+                  </div>
+                  <div style={{ 
+                    background: 'var(--xp-bg-void)', padding: '12px', borderRadius: 'var(--xp-radius-md)',
+                    fontFamily: 'var(--xp-font-mono)', fontSize: '11px', color: 'var(--xp-text-secondary)',
+                    overflowX: 'auto', border: '1px solid var(--xp-border-subtle)'
+                  }}>
+                    <pre style={{ margin: 0 }}>{JSON.stringify(selectedNodeData.parameters, null, 2)}</pre>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
         )}
       </div>
     </div>

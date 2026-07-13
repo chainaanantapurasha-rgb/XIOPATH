@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import api from '../../lib/api';
 import ModalPortal from '../../components/ModalPortal';
+import useToastStore from '../../stores/toastStore';
 
 export default function VaultPage() {
   const [keys, setKeys] = useState([]);
@@ -20,6 +21,7 @@ export default function VaultPage() {
   const [editingKey, setEditingKey] = useState(null);
   const [revealedKeys, setRevealedKeys] = useState(new Set());
   const [copiedKey, setCopiedKey] = useState(null);
+  const addToast = useToastStore((s) => s.addToast);
 
   // Form state
   const [formKey, setFormKey] = useState('');
@@ -46,12 +48,14 @@ export default function VaultPage() {
     setFormError('');
     try {
       await api.post('/vault/add', { key: formKey, value: formValue });
+      addToast('Secret added successfully', 'success');
       setShowAddModal(false);
       setFormKey('');
       setFormValue('');
       fetchKeys();
     } catch (err) {
       setFormError(err.message);
+      addToast(err.message, 'error');
     }
     setFormLoading(false);
   };
@@ -62,28 +66,33 @@ export default function VaultPage() {
     setFormError('');
     try {
       await api.put(`/vault/${editingKey}`, { value: formValue });
+      addToast('Secret updated successfully', 'success');
       setEditingKey(null);
       setFormValue('');
       fetchKeys();
     } catch (err) {
       setFormError(err.message);
+      addToast(err.message, 'error');
     }
     setFormLoading(false);
   };
 
   const handleDelete = async (key) => {
-    if (!confirm(`Are you sure you want to delete "${key}"? This cannot be undone.`)) return;
+    // Basic confirm since we don't have a confirmation modal component yet
+    if (!window.confirm(`Are you sure you want to delete "${key}"? This cannot be undone.`)) return;
     try {
       await api.delete(`/vault/${key}`);
+      addToast('Secret deleted', 'success');
       fetchKeys();
     } catch (err) {
-      alert(`Delete failed: ${err.message}`);
+      addToast(`Delete failed: ${err.message}`, 'error');
     }
   };
 
   const copyReference = (key) => {
     navigator.clipboard.writeText(`vault://${key}`);
     setCopiedKey(key);
+    addToast('Reference copied to clipboard', 'info');
     setTimeout(() => setCopiedKey(null), 2000);
   };
 

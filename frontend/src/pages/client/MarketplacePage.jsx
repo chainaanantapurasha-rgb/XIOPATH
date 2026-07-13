@@ -10,6 +10,7 @@ import {
   Sparkles, ShoppingBag, TrendingUp, Tag, ArrowRight, X, Store,
 } from 'lucide-react';
 import useMarketplaceStore from '../../stores/marketplaceStore';
+import useToastStore from '../../stores/toastStore';
 
 const CATEGORIES = [
   { id: '', label: 'All', icon: Sparkles },
@@ -173,7 +174,7 @@ export default function MarketplacePage() {
   const [selectedCategory, setSelectedCategory] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [showDetail, setShowDetail] = useState(false);
-  const [installFeedback, setInstallFeedback] = useState('');
+  const addToast = useToastStore((s) => s.addToast);
 
   useEffect(() => {
     browse();
@@ -199,13 +200,11 @@ export default function MarketplacePage() {
   const handleInstall = useCallback(async (listingId) => {
     try {
       const result = await install(listingId);
-      setInstallFeedback(`✅ Installed "${result.title}" successfully!`);
-      setTimeout(() => setInstallFeedback(''), 3000);
+      addToast(`Installed "${result.title}" successfully!`, 'success');
     } catch {
-      setInstallFeedback('❌ Install failed. Please try again.');
-      setTimeout(() => setInstallFeedback(''), 3000);
+      addToast('Install failed. Please try again.', 'error');
     }
-  }, [install]);
+  }, [install, addToast]);
 
   const handleViewDetail = useCallback(async (listing) => {
     await getDetail(listing.id);
@@ -261,11 +260,6 @@ export default function MarketplacePage() {
           </button>
         ))}
       </div>
-
-      {/* Install Feedback */}
-      {installFeedback && (
-        <div className="mp-toast xp-animate-slide-down">{installFeedback}</div>
-      )}
 
       {/* Error */}
       {error && (

@@ -9,6 +9,7 @@ import { typesAPI } from '../../lib/api-v2';
 import useAuthStore from '../../stores/authStore';
 import { ShieldCheck, Plus, Trash2, ShieldAlert, Code2, CheckCircle2, AlertCircle } from 'lucide-react';
 import ModalPortal from '../../components/ModalPortal';
+import useToastStore from '../../stores/toastStore';
 
 const CATEGORY_LABELS = {
   actor_type: 'Actor Types',
@@ -36,6 +37,7 @@ export default function TypesPage() {
   
   const [selectedType, setSelectedType] = useState(null);
   const [showRegisterModal, setShowRegisterModal] = useState(false);
+  const addToast = useToastStore((s) => s.addToast);
 
   const fetchOverview = useCallback(async () => {
     try {
@@ -85,8 +87,9 @@ export default function TypesPage() {
       }
       fetchTypes(activeCategory);
       setSelectedType(null);
+      addToast(`Successfully applied action: ${action}`, 'success');
     } catch (err) {
-      alert(err.message);
+      addToast(err.message, 'error');
     }
   };
 

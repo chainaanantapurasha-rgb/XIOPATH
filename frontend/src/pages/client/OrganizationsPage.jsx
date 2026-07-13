@@ -6,18 +6,20 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { orgsAPI } from '../../lib/api-v2';
 import ModalPortal from '../../components/ModalPortal';
+import useToastStore from '../../stores/toastStore';
+import { Building2, Users, Clock, Loader2, X } from 'lucide-react';
 
 const PLAN_BADGES = {
-  free:       { bg: '#6b7280', label: 'Free' },
-  pro:        { bg: '#7c3aed', label: 'Pro' },
-  enterprise: { bg: '#f59e0b', label: 'Enterprise' },
+  free:       { bg: 'var(--xp-text-muted)', label: 'Free' },
+  pro:        { bg: 'var(--xp-purple)', label: 'Pro' },
+  enterprise: { bg: 'var(--xp-warning)', label: 'Enterprise' },
 };
 
 const ROLE_COLORS = {
-  owner:  '#ef4444',
-  admin:  '#f59e0b',
-  member: '#3b82f6',
-  viewer: '#6b7280',
+  owner:  'var(--xp-danger)',
+  admin:  'var(--xp-warning)',
+  member: 'var(--xp-blue)',
+  viewer: 'var(--xp-text-muted)',
 };
 
 export default function OrganizationsPage() {
@@ -25,6 +27,7 @@ export default function OrganizationsPage() {
   const [loading, setLoading] = useState(true);
   const [selectedOrg, setSelectedOrg] = useState(null);
   const [showCreate, setShowCreate] = useState(false);
+  const addToast = useToastStore((s) => s.addToast);
 
   const fetchOrgs = useCallback(async () => {
     try {
@@ -32,7 +35,7 @@ export default function OrganizationsPage() {
       const res = await orgsAPI.list();
       setOrgs(res.data?.organizations || res.data || []);
     } catch (err) {
-      console.error(err);
+      addToast('Failed to load organizations: ' + err.message, 'error');
     } finally {
       setLoading(false);
     }
@@ -42,12 +45,12 @@ export default function OrganizationsPage() {
 
   return (
     <div className="xp-animate-fade-in" style={{ padding: 'var(--xp-space-6)' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--xp-space-6)' }}>
+      <div className="xp-page-header">
         <div>
-          <h1 style={{ fontSize: 'var(--xp-text-2xl)', fontWeight: 'var(--xp-weight-bold)', color: 'var(--xp-text-primary)', fontFamily: 'var(--xp-font-display)', margin: 0 }}>
-            Organizations
+          <h1 className="xp-page-title" style={{ display: 'flex', alignItems: 'center', gap: 'var(--xp-space-2)' }}>
+            <Building2 size={28} style={{ color: 'var(--xp-cyan)' }} /> Organizations
           </h1>
-          <p style={{ color: 'var(--xp-text-muted)', fontSize: 'var(--xp-text-sm)', marginTop: 'var(--xp-space-1)' }}>
+          <p className="xp-page-subtitle">
             {orgs.length} organizations
           </p>
         </div>
@@ -83,9 +86,9 @@ export default function OrganizationsPage() {
                     fontSize: 'var(--xp-text-xs)', fontWeight: 600,
                   }}>{plan.label}</span>
                 </div>
-                <div style={{ display: 'flex', gap: 'var(--xp-space-4)', marginTop: 'var(--xp-space-3)', fontSize: 'var(--xp-text-xs)', color: 'var(--xp-text-secondary)' }}>
-                  <span>📊 {org.max_actors || 50} actors max</span>
-                  <span>🕐 {new Date(org.created_at).toLocaleDateString()}</span>
+                <div style={{ display: 'flex', gap: 'var(--xp-space-4)', marginTop: 'var(--xp-space-4)', fontSize: 'var(--xp-text-xs)', color: 'var(--xp-text-secondary)' }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><Users size={12} /> {org.max_actors || 50} actors max</span>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}><Clock size={12} /> {new Date(org.created_at).toLocaleDateString()}</span>
                 </div>
               </div>
             );
@@ -95,7 +98,7 @@ export default function OrganizationsPage() {
 
       {!loading && orgs.length === 0 && (
         <div className="xp-empty xp-animate-fade-in">
-          <div style={{ fontSize: 48, marginBottom: 12 }}>🏢</div>
+          <Building2 size={48} className="xp-empty-icon" />
           <div className="xp-empty-title">No organizations</div>
           <div className="xp-empty-desc">Create an organization to collaborate with your team.</div>
         </div>
@@ -130,15 +133,15 @@ function OrgDetail({ org, onClose }) {
           position: 'relative', width: 420, height: '100%',
           background: 'var(--xp-bg-surface)', borderLeft: '1px solid var(--xp-border-default)',
           padding: 'var(--xp-space-6)', overflowY: 'auto', boxShadow: 'var(--xp-shadow-xl)',
-        }} className="xp-animate-fade-in">
+        }} className="xp-animate-slide-right">
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 'var(--xp-space-4)' }}>
             <h2 style={{ margin: 0, fontSize: 'var(--xp-text-lg)', fontWeight: 700, color: 'var(--xp-text-primary)' }}>{org.name}</h2>
-            <button onClick={onClose} className="xp-btn xp-btn-ghost xp-btn-icon" style={{ cursor: 'pointer' }}>✕</button>
+            <button onClick={onClose} className="xp-btn xp-btn-ghost xp-btn-icon" style={{ cursor: 'pointer' }}><X size={18} /></button>
           </div>
           <p style={{ color: 'var(--xp-text-secondary)', fontSize: 'var(--xp-text-sm)', marginBottom: 'var(--xp-space-4)' }}>{org.description || '—'}</p>
 
-          <h3 style={{ fontSize: 'var(--xp-text-sm)', fontWeight: 600, marginBottom: 'var(--xp-space-2)', color: 'var(--xp-text-primary)' }}>
-            Members ({members.length})
+          <h3 style={{ fontSize: 'var(--xp-text-sm)', fontWeight: 600, marginBottom: 'var(--xp-space-2)', color: 'var(--xp-text-primary)', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Users size={14} /> Members ({members.length})
           </h3>
           {members.map((m, i) => (
             <div key={i} style={{
@@ -174,9 +177,10 @@ function CreateOrgModal({ onClose, onCreated }) {
     setSubmitting(true);
     try {
       await orgsAPI.create(form);
+      useToastStore.getState().addToast('Organization created', 'success');
       onCreated();
     } catch (err) {
-      console.error(err);
+      useToastStore.getState().addToast('Failed to create organization: ' + err.message, 'error');
     } finally {
       setSubmitting(false);
     }
@@ -188,16 +192,28 @@ function CreateOrgModal({ onClose, onCreated }) {
       <div style={{ background: 'var(--xp-bg-surface)', borderRadius: 'var(--xp-radius-xl)', padding: 'var(--xp-space-6)', width: 400, border: '1px solid var(--xp-border-default)' }} onClick={e => e.stopPropagation()} className="xp-animate-fade-in">
         <h2 style={{ margin: '0 0 var(--xp-space-4)', fontSize: 'var(--xp-text-lg)', fontWeight: 700, color: 'var(--xp-text-primary)' }}>Create Organization</h2>
         <form onSubmit={handleSubmit} style={{ display: 'grid', gap: 'var(--xp-space-3)' }}>
-          <input className="xp-input" placeholder="Organization name" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
-          <input className="xp-input" placeholder="Description (optional)" value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} />
-          <select className="xp-input" value={form.plan} onChange={e => setForm(f => ({ ...f, plan: e.target.value }))}>
-            <option value="free">Free (50 actors)</option>
-            <option value="pro">Pro (500 actors)</option>
-            <option value="enterprise">Enterprise (unlimited)</option>
-          </select>
+          <div className="xp-field">
+            <label className="xp-label">Organization Name</label>
+            <input className="xp-input" placeholder="e.g. Acme Corp" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} required />
+          </div>
+          <div className="xp-field">
+            <label className="xp-label">Description (optional)</label>
+            <input className="xp-input" placeholder="Brief description" value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} />
+          </div>
+          <div className="xp-field">
+            <label className="xp-label">Plan</label>
+            <select className="xp-select" value={form.plan} onChange={e => setForm(f => ({ ...f, plan: e.target.value }))}>
+              <option value="free">Free (50 actors)</option>
+              <option value="pro">Pro (500 actors)</option>
+              <option value="enterprise">Enterprise (unlimited)</option>
+            </select>
+          </div>
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 8 }}>
-            <button type="button" className="xp-btn xp-btn-ghost" onClick={onClose}>Cancel</button>
-            <button type="submit" className="xp-btn xp-btn-primary" disabled={submitting}>{submitting ? 'Creating...' : 'Create'}</button>
+            <button type="button" className="xp-btn xp-btn-secondary" onClick={onClose}>Cancel</button>
+            <button type="submit" className="xp-btn xp-btn-primary" disabled={submitting}>
+              {submitting ? <Loader2 size={14} className="xp-animate-spin" /> : null}
+              {submitting ? 'Creating...' : 'Create'}
+            </button>
           </div>
         </form>
       </div>
