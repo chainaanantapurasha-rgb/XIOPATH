@@ -26,6 +26,7 @@ class TenantContext:
     user_id: str
     role: str = "user"                      # "creator" | "user" | "admin"
     vault_namespace: str = ""               # "vault_{user_id}"
+    organization_id: Optional[str] = None   # Explicit active organization, when selected
     environment_id: Optional[str] = None    # If executing within an environment
     session_id: Optional[str] = None
 
@@ -54,6 +55,7 @@ class TenantContext:
             "user_id": self.user_id,
             "role": self.role,
             "vault_namespace": self.vault_namespace,
+            "organization_id": self.organization_id,
             "environment_id": self.environment_id,
             "is_admin": self.is_admin,
             "is_creator": self.is_creator,

@@ -14,24 +14,22 @@ def auth_module(monkeypatch):
     return importlib.reload(auth)
 
 
-def test_public_signup_schema_does_not_accept_role(auth_module):
-    request = auth_module.SignupRequest(
-        username="normal_user",
-        password="correct-horse-battery-staple",
-        role="admin",
-    )
+def test_public_signup_schema_rejects_role(auth_module):
+    with pytest.raises(ValidationError):
+        auth_module.SignupRequest(
+            username="normal_user",
+            password="correct-horse-battery-staple",
+            role="admin",
+        )
 
-    assert not hasattr(request, "role")
 
-
-def test_login_schema_ignores_privilege_claims(auth_module):
-    request = auth_module.LoginRequest(
-        username="normal_user",
-        password="correct-horse-battery-staple",
-        role="admin",
-    )
-
-    assert not hasattr(request, "role")
+def test_login_schema_rejects_privilege_claims(auth_module):
+    with pytest.raises(ValidationError):
+        auth_module.LoginRequest(
+            username="normal_user",
+            password="correct-horse-battery-staple",
+            role="admin",
+        )
 
 
 def test_username_validation_rejects_punctuation(auth_module):

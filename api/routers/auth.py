@@ -11,7 +11,7 @@ v5.0 changes:
   - Account lockout support (failed_attempts, locked_until)
 """
 from fastapi import APIRouter, HTTPException, Depends, Request
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator
 import jwt
 import uuid
 import datetime
@@ -19,6 +19,8 @@ import bcrypt
 import os
 import logging
 from sqlalchemy import text
+
+from core.tenant_context import TenantContext
 
 router = APIRouter()
 logger = logging.getLogger("Auth")
@@ -29,7 +31,9 @@ SECRET_KEY = os.environ.get("XIOPATH_JWT_SECRET", "xiopath-dev-secret-change-in-
 if SECRET_KEY == "xiopath-dev-secret-change-in-production" and os.environ.get("XIOPATH_ENV") == "production":
     raise RuntimeError("CRITICAL: XIOPATH_JWT_SECRET must be set in production. Refusing to start with default secret.")
 ALGORITHM = "HS256"
-TOKEN_EXPIRY_DAYS = 7
+TOKEN_EXPIRY_MINUTES = 60
+TOKEN_ISSUER = "xiopath-api"
+TOKEN_AUDIENCE = "xiopath-web"
 
 # Account lockout config
 MAX_FAILED_ATTEMPTS = 5
@@ -47,6 +51,27 @@ def _utcnow():
     return datetime.datetime.now(datetime.timezone.utc)
 
 
+def _build_access_token(*, subject: str, role: str, username: str | None = None,
+                        auth_id: str | None = None) -> str:
+    """Issue a short-lived access token with a verifiable identity contract."""
+    now = _utcnow()
+    payload = {
+        "sub": subject,
+        "role": role,
+        "iss": TOKEN_ISSUER,
+        "aud": TOKEN_AUDIENCE,
+        "iat": now,
+        "nbf": now,
+        "exp": now + datetime.timedelta(minutes=TOKEN_EXPIRY_MINUTES),
+        "jti": str(uuid.uuid4()),
+    }
+    if username:
+        payload["username"] = username
+    if auth_id:
+        payload["auth_id"] = auth_id
+    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+
+
 def _has_table(session, table_name: str) -> bool:
     """Check if a table exists (SQLite-compatible)."""
     try:
@@ -57,6 +82,8 @@ def _has_table(session, table_name: str) -> bool:
 
 
 class CredentialsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     username: str
     password: str
 
@@ -249,15 +276,12 @@ async def login(req: LoginRequest, request: Request):
             )
             session.commit()
 
-            # Build JWT with actor_id
-            payload = {
-                "sub": identity["actor_id"],
-                "auth_id": identity["id"],
-                "role": identity["auth_role"],
-                "username": identity["username"],
-                "exp": now + datetime.timedelta(days=TOKEN_EXPIRY_DAYS),
-            }
-            token = jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+            token = _build_access_token(
+                subject=identity["actor_id"],
+                auth_id=identity["id"],
+                role=identity["auth_role"],
+                username=identity["username"],
+            )
 
             return {
                 "status": "success",
