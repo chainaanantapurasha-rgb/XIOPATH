@@ -12,7 +12,8 @@ import asyncio
 from typing import Dict, Set, Optional
 from datetime import datetime, timezone
 
-from api.routers.auth import SECRET_KEY, ALGORITHM
+from api.routers.auth import AUTH_SETTINGS
+from core.auth_security import decode_access_token
 
 router = APIRouter(prefix="/ws", tags=["WebSocket"])
 logger = logging.getLogger(__name__)
@@ -121,7 +122,7 @@ manager = ConnectionManager()
 def _verify_ws_token(token: str) -> Optional[dict]:
     """Verify a JWT token and return the payload, or None if invalid."""
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = decode_access_token(AUTH_SETTINGS, token)
         return payload
     except jwt.ExpiredSignatureError:
         logger.warning("WS auth failed: token expired")

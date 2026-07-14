@@ -20,10 +20,10 @@
 
 ## Milestone 2 — Secure Identity and Authorization (IN PROGRESS)
 
-- [ ] Prevent public signup from assigning admin or privileged roles.
+- [x] Prevent public signup from assigning admin or privileged roles.
 - [ ] Add explicit one-time first-admin bootstrap and audited admin promotion.
-- [ ] Centralize validated configuration and unify JWT/environment names across API, WebSocket, Docker, Compose, CI, and docs.
-- [ ] Require a strong JWT secret outside tests; remove fallback/default secrets.
+- [x] Centralize validated configuration and unify JWT/environment names across API, WebSocket, Docker, Compose, CI, and docs.
+- [ ] Require a strong JWT secret outside tests; remove fallback/default secrets. Production is enforced; development still has an explicit local-only fallback pending operator migration.
 - [ ] Implement `/auth/me`-based server hydration; stop trusting persisted frontend roles.
 - [ ] Design and implement short-lived web access sessions with rotated HttpOnly refresh cookies.
 - [ ] Add constrained extension authentication separate from browser web-session storage.

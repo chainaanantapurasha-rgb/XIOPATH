@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Request, BackgroundTasks, Depends, WebSocket, WebSocketDisconnect
 from api.schemas import ExecutionRequest, InferenceRequest, WorkerTokenRequest
-from api.routers.auth import get_current_user, require_admin, SECRET_KEY, ALGORITHM
+from api.routers.auth import AUTH_SETTINGS, get_current_user, require_admin
+from core.auth_security import build_access_token, decode_access_token
 from core.agent_loop import AgentLoop
 from core.gemini_engine import GeminiEngine
 from core.memory_manager import MemoryManager
@@ -98,12 +99,12 @@ async def get_worker_token(req: WorkerTokenRequest):
     if req.worker_secret != WORKER_SECRET:
         raise HTTPException(status_code=401, detail="Invalid worker secret")
 
-    payload = {
-        "sub": f"worker-{uuid.uuid4()}",
-        "role": "worker",
-        "exp": datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=30)
-    }
-    token = jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+    token = build_access_token(
+        AUTH_SETTINGS,
+        subject=f"worker-{uuid.uuid4()}",
+        role="worker",
+        token_type="worker_service",
+    )
     return {"status": "success", "token": token}
 
 
@@ -138,7 +139,7 @@ async def websocket_worker_stream(websocket: WebSocket):
             await websocket.close(code=4000, reason="Missing token in handshake")
             return
         try:
-            payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+            payload = decode_access_token(AUTH_SETTINGS, token)
             if payload.get("role") != "worker":
                 await websocket.close(code=4003, reason="Token role is not 'worker'")
                 return

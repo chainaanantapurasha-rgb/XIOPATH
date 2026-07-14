@@ -42,8 +42,8 @@ services:
       - SECRETS_PATH=/app/data/secrets.json
       - API_KEYS_PATH=/app/data/api_keys.json
       - VAULT_KEY_PATH=/app/data/.vault_key
-      - JWT_SECRET_KEY=${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set in .env}
-      - ENVIRONMENT=${ENVIRONMENT:-production}
+      - XIOPATH_JWT_SECRET=${XIOPATH_JWT_SECRET:?XIOPATH_JWT_SECRET must be set in .env}
+      - XIOPATH_ENV=${XIOPATH_ENV:-production}
     volumes:
       - xiopath-data:/app/data
     restart: unless-stopped
@@ -79,8 +79,8 @@ services:
     env_file: .env
     environment:
       - CENTRAL_SERVER_WS=ws://api:8000/api/v1/agent/worker-stream
-      - JWT_SECRET_KEY=${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set in .env}
-      - ENVIRONMENT=${ENVIRONMENT:-production}
+      - XIOPATH_JWT_SECRET=${XIOPATH_JWT_SECRET:?XIOPATH_JWT_SECRET must be set in .env}
+      - XIOPATH_ENV=${XIOPATH_ENV:-production}
     depends_on:
       api:
         condition: service_healthy

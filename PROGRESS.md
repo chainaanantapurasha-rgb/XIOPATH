@@ -31,6 +31,55 @@ Milestone 1, **Establish a safety net and auditable inventory**, was reported co
 
 ## Progress log
 
+### 2026-07-14 — Canonical JWT contract and deployment configuration
+
+**Scope**
+
+- Added one validated auth settings/token module and moved v5 login, legacy login, dashboard WebSocket, worker-token issuance, and worker-stream verification onto its short-lived JWT contract.
+- Required signature, subject, role, issuer, audience, issued-at, not-before, expiry, and JWT ID claims; malformed bearer headers and invalid claims retain the existing HTTP 401 behavior.
+- Confirmed public signup schemas reject client-supplied roles and both persistence paths assign `client` server-side.
+- Standardized active environment configuration on `XIOPATH_JWT_SECRET` and `XIOPATH_ENV` across the example environment, Compose, Kubernetes, and CI container smoke check.
+- Added negative regression cases and updated ontology API fixtures to mint complete production-format tokens.
+
+**Files changed**
+
+- `core/auth_security.py`
+- `api/routers/auth.py`
+- `api/routers/ws.py`
+- `api/routers/agent.py`
+- `.env.example`
+- `docker-compose.yml`
+- `k8s/deployment.yaml`
+- `.github/workflows/ci.yml`
+- `tests/test_auth_security.py`
+- `tests/test_ontology_api_v2.py`
+- `TODO.md`
+- `PROGRESS.md`
+
+**Verification**
+
+- `XIOPATH_ENV=test XIOPATH_JWT_SECRET=test-secret-that-is-long-enough-for-compile python -m compileall -q api core tests` — passed.
+- `git diff --check` — passed.
+- Configuration search over `.env.example`, Compose, Kubernetes, and CI for `JWT_SECRET_KEY|ENVIRONMENT` — no legacy names found.
+- API search for independent `jwt.encode`/`jwt.decode` calls — no matches; API issuance and verification now use the shared helpers.
+- `python -m pytest tests/test_auth_security.py tests/test_authorization_policy.py -q` — unavailable: `/usr/local/bin/python: No module named pytest`.
+- JWT runtime smoke test — unavailable in the current sandbox: `ModuleNotFoundError: No module named 'jwt'`. The repository requirements/CI install PyJWT, but runtime behavior was not claimed as tested here.
+
+**Compatibility / migration / rollback**
+
+- Existing tokens missing the newly required issuer, audience, timing, or JWT ID claims are intentionally rejected; users and workers must reauthenticate at rollout.
+- No database migration is required. Legacy `users` login remains supported and now issues the same one-hour token format as v5 identities instead of the broken undefined-expiry path.
+- Before deployment, set `XIOPATH_ENV=production` and the same non-default `XIOPATH_JWT_SECRET` of at least 32 characters for API and worker environments. Verify login, `/auth/me`, dashboard WebSocket connection, worker enrollment, and worker stream connection after rollout.
+- Roll back the code and deployment-variable changes together. Reverting only token validation or only environment names would split the authentication contract.
+
+**Residual risk / next action**
+
+- Install locked backend dependencies in a suitable environment and run the targeted and full suites before merge; current sandbox lacks both pytest and PyJWT.
+- Next implement one-time first-admin bootstrap and audited promotion, followed by refresh-session persistence/revocation and the route-level tenant/ownership policy inventory.
+- `core/worker_boot_integration.py` still self-mints a legacy worker token and must be changed to call the central worker-token exchange as part of scoped worker enrollment; it is not an API verifier and was not silently granted access to the new contract.
+
+---
+
 ### 2026-07-14 — Audit handoff persisted
 
 **Scope**

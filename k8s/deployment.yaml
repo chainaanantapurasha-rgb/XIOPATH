@@ -28,7 +28,7 @@ data:
   SECRETS_PATH: "/app/data/secrets.json"
   API_KEYS_PATH: "/app/data/api_keys.json"
   VAULT_KEY_PATH: "/app/data/.vault_key"
-  ENVIRONMENT: "production"
+  XIOPATH_ENV: "production"
 
 ---
 # ── Secret (template — fill before applying) ─────
@@ -39,7 +39,7 @@ metadata:
   namespace: xiopath
 type: Opaque
 stringData:
-  JWT_SECRET_KEY: "CHANGE_ME_TO_A_STRONG_SECRET"
+  XIOPATH_JWT_SECRET: "CHANGE_ME_TO_A_STRONG_SECRET_OF_32_CHARS_MINIMUM"
   # GEMINI_API_KEY: ""
 
 ---

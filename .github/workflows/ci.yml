@@ -154,8 +154,8 @@ jobs:
         run: |
           docker build --target api -t xiopath-api:test .
           docker run -d --name api-test \
-            -e JWT_SECRET_KEY=test-key \
-            -e ENVIRONMENT=test \
+            -e XIOPATH_JWT_SECRET=test-secret-key-for-container-smoke-check-only \
+            -e XIOPATH_ENV=test \
             -p 8000:8000 \
             xiopath-api:test
           sleep 5

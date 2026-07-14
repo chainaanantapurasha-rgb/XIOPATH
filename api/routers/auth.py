@@ -16,24 +16,27 @@ import jwt
 import uuid
 import datetime
 import bcrypt
-import os
 import logging
 from sqlalchemy import text
 
+from core.auth_security import (
+    build_access_token,
+    decode_access_token,
+    load_auth_settings,
+)
 from core.tenant_context import TenantContext
 
 router = APIRouter()
 logger = logging.getLogger("Auth")
 
-# ─── Security: Load secret from environment ──────────────────
-SECRET_KEY = os.environ.get("XIOPATH_JWT_SECRET", "xiopath-dev-secret-change-in-production")
-# C9 Fix: Fail hard on default secrets in production
-if SECRET_KEY == "xiopath-dev-secret-change-in-production" and os.environ.get("XIOPATH_ENV") == "production":
-    raise RuntimeError("CRITICAL: XIOPATH_JWT_SECRET must be set in production. Refusing to start with default secret.")
-ALGORITHM = "HS256"
-TOKEN_EXPIRY_MINUTES = 60
-TOKEN_ISSUER = "xiopath-api"
-TOKEN_AUDIENCE = "xiopath-web"
+# Load once at process startup. Reloading this module revalidates environment config.
+AUTH_SETTINGS = load_auth_settings()
+# Compatibility exports for callers that have not yet migrated to AuthSettings.
+SECRET_KEY = AUTH_SETTINGS.secret
+ALGORITHM = AUTH_SETTINGS.algorithm
+TOKEN_EXPIRY_MINUTES = AUTH_SETTINGS.access_token_minutes
+TOKEN_ISSUER = AUTH_SETTINGS.issuer
+TOKEN_AUDIENCE = AUTH_SETTINGS.audience
 
 # Account lockout config
 MAX_FAILED_ATTEMPTS = 5
@@ -52,24 +55,16 @@ def _utcnow():
 
 
 def _build_access_token(*, subject: str, role: str, username: str | None = None,
-                        auth_id: str | None = None) -> str:
-    """Issue a short-lived access token with a verifiable identity contract."""
-    now = _utcnow()
-    payload = {
-        "sub": subject,
-        "role": role,
-        "iss": TOKEN_ISSUER,
-        "aud": TOKEN_AUDIENCE,
-        "iat": now,
-        "nbf": now,
-        "exp": now + datetime.timedelta(minutes=TOKEN_EXPIRY_MINUTES),
-        "jti": str(uuid.uuid4()),
-    }
-    if username:
-        payload["username"] = username
-    if auth_id:
-        payload["auth_id"] = auth_id
-    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+                        auth_id: str | None = None, token_type: str = "access") -> str:
+    """Issue a short-lived access token with the canonical identity contract."""
+    return build_access_token(
+        AUTH_SETTINGS,
+        subject=subject,
+        role=role,
+        username=username,
+        auth_id=auth_id,
+        token_type=token_type,
+    )
 
 
 def _has_table(session, table_name: str) -> bool:
@@ -302,12 +297,11 @@ async def login(req: LoginRequest, request: Request):
             if not user or not bcrypt.checkpw(req.password.encode('utf-8'), user.password_hash.encode('utf-8')):
                 raise HTTPException(status_code=401, detail="Invalid credentials")
 
-            payload = {
-                "sub": user.id,
-                "role": user.role,
-                "exp": now + datetime.timedelta(days=TOKEN_EXPIRY_DAYS)
-            }
-            token = jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+            token = _build_access_token(
+                subject=str(user.id),
+                role=user.role,
+                username=user.username,
+            )
 
             return {
                 "status": "success",
@@ -342,10 +336,11 @@ def get_current_user(request: Request):
     if not auth_header or not auth_header.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Missing or invalid Authorization header")
 
-    token = auth_header.split(" ")[1]
+    scheme, token = auth_header.split(" ", 1)
+    if scheme != "Bearer" or not token or " " in token:
+        raise HTTPException(status_code=401, detail="Missing or invalid Authorization header")
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        return payload
+        return decode_access_token(AUTH_SETTINGS, token)
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token has expired")
     except jwt.InvalidTokenError:

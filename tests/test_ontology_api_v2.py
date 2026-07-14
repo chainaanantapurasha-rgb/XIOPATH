@@ -152,24 +152,13 @@ class TestActorsV2:
         from starlette.testclient import TestClient
         self.client = TestClient(app)
 
-        # Use the ACTUAL SECRET_KEY from auth.py (already imported at module level)
-        # This avoids mismatch when running with the full test suite where import
-        # order means the env var may not have been set before auth.py loaded.
-        from api.routers.auth import SECRET_KEY
-        import jwt
-        self.admin_token = jwt.encode(
-            {"sub": "test_admin", "role": "admin"},
-            SECRET_KEY,
-            algorithm="HS256",
-        )
+        # Use the production token builder so tests exercise the complete claim contract.
+        from api.routers.auth import _build_access_token
+        self.admin_token = _build_access_token(subject="test_admin", role="admin")
         self.auth_headers = {"Authorization": f"Bearer {self.admin_token}"}
 
         # Get a client JWT for read-only requests
-        self.client_token = jwt.encode(
-            {"sub": "test_client", "role": "client"},
-            SECRET_KEY,
-            algorithm="HS256",
-        )
+        self.client_token = _build_access_token(subject="test_client", role="client")
         self.client_headers = {"Authorization": f"Bearer {self.client_token}"}
 
     # ─── ACTOR CRUD ───────────────────────────────────────────────────────
